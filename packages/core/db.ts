@@ -33,12 +33,12 @@ export class Database {
   }
 
   async config<K extends ConfigKind>(kind: K, id: string): Promise<Config<K> | null> {
-    const row = await this.first<ConfigRow>("SELECT id,version,value FROM settings WHERE kind=? AND id=?", kind, id);
+    const row = await this.first<ConfigRow>("SELECT id,version,value FROM notification_hub_settings WHERE kind=? AND id=?", kind, id);
     return row && { ...row, value: parseSetting(kind, JSON.parse(row.value)) };
   }
 
   async configs<K extends ConfigKind>(kind: K, offset: number, limit: number): Promise<Config<K>[]> {
-    const rows = await this.all<ConfigRow>("SELECT id,version,value FROM settings WHERE kind=? ORDER BY id LIMIT ? OFFSET ?",
+    const rows = await this.all<ConfigRow>("SELECT id,version,value FROM notification_hub_settings WHERE kind=? ORDER BY id LIMIT ? OFFSET ?",
       kind, limit, offset);
     return rows.map(row => ({ ...row, value: parseSetting(kind, JSON.parse(row.value)) }));
   }

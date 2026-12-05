@@ -127,11 +127,11 @@ async function main() {
       const provider = id(args[1]);
       const external = account(provider, args[2]);
       write([
-        query(`INSERT INTO operators(id,role) SELECT ?,'owner' WHERE NOT EXISTS (
-          SELECT 1 FROM operators WHERE role='owner'
-        ) AND NOT EXISTS (SELECT 1 FROM accounts WHERE provider=? AND external_id=?)
+        query(`INSERT INTO notification_hub_operators(id,role) SELECT ?,'owner' WHERE NOT EXISTS (
+          SELECT 1 FROM notification_hub_operators WHERE role='owner'
+        ) AND NOT EXISTS (SELECT 1 FROM notification_hub_accounts WHERE provider=? AND external_id=?)
         ON CONFLICT DO NOTHING`, operator, provider, external),
-        query("INSERT INTO accounts(provider,external_id,operator_id) SELECT ?,?,? WHERE changes()>0", provider, external, operator)
+        query("INSERT INTO notification_hub_accounts(provider,external_id,operator_id) SELECT ?,?,? WHERE changes()>0", provider, external, operator)
       ], "bootstrap", operator);
       break;
     }
@@ -140,11 +140,11 @@ async function main() {
       const operator = id(args[0]);
       const parsed = role.safeParse(args[1]);
       if (!parsed.success) throw new Error("Invalid role.");
-      write([query(`INSERT INTO operators(id,role)
-        SELECT ?,? WHERE EXISTS (SELECT 1 FROM operators WHERE role='owner')
+      write([query(`INSERT INTO notification_hub_operators(id,role)
+        SELECT ?,? WHERE EXISTS (SELECT 1 FROM notification_hub_operators WHERE role='owner')
         ON CONFLICT(id) DO UPDATE SET role=excluded.role,enabled=1
-        WHERE operators.role<>'owner' OR excluded.role='owner' OR EXISTS (
-          SELECT 1 FROM operators o JOIN accounts a ON a.operator_id=o.id
+        WHERE notification_hub_operators.role<>'owner' OR excluded.role='owner' OR EXISTS (
+          SELECT 1 FROM notification_hub_operators o JOIN notification_hub_accounts a ON a.operator_id=o.id
           WHERE o.role='owner' AND o.enabled=1 AND o.id<>excluded.id
         )`, operator, parsed.data)], "operator_put", operator);
       break;
@@ -153,8 +153,8 @@ async function main() {
       need(3);
       const operator = id(args[0]);
       const provider = id(args[1]);
-      write([query(`INSERT INTO accounts(provider,external_id,operator_id)
-        SELECT ?,?,id FROM operators WHERE id=? ON CONFLICT DO NOTHING`, provider, account(provider, args[2]), operator)],
+      write([query(`INSERT INTO notification_hub_accounts(provider,external_id,operator_id)
+        SELECT ?,?,id FROM notification_hub_operators WHERE id=? ON CONFLICT DO NOTHING`, provider, account(provider, args[2]), operator)],
       "account_link", operator);
       break;
     }
@@ -162,9 +162,9 @@ async function main() {
       need(2);
       const provider = id(args[0]);
       const external = account(provider, args[1]);
-      write([query(`DELETE FROM accounts WHERE provider=? AND external_id=? AND (
-        NOT EXISTS (SELECT 1 FROM operators WHERE id=accounts.operator_id AND role='owner' AND enabled=1)
-        OR EXISTS (SELECT 1 FROM accounts a JOIN operators o ON o.id=a.operator_id
+      write([query(`DELETE FROM notification_hub_accounts WHERE provider=? AND external_id=? AND (
+        NOT EXISTS (SELECT 1 FROM notification_hub_operators WHERE id=notification_hub_accounts.operator_id AND role='owner' AND enabled=1)
+        OR EXISTS (SELECT 1 FROM notification_hub_accounts a JOIN notification_hub_operators o ON o.id=a.operator_id
           WHERE o.role='owner' AND o.enabled=1 AND (a.provider<>? OR a.external_id<>?))
       )`, provider, external, provider, external)], "account_revoke", provider);
       break;
@@ -194,13 +194,13 @@ async function main() {
       need(1);
       const kind = configKind.safeParse(args[0]);
       if (!kind.success) throw new Error("Invalid config kind.");
-      console.log(JSON.stringify(execute([query("SELECT id,version,value FROM settings WHERE kind=? ORDER BY id", kind.data)])[0].results));
+      console.log(JSON.stringify(execute([query("SELECT id,version,value FROM notification_hub_settings WHERE kind=? ORDER BY id", kind.data)])[0].results));
       break;
     }
     case "destination-disable": {
       need(1);
       const item = id(args[0]);
-      write([query(`UPDATE settings SET value=json_set(value,'$.enabled',json('false')),version=version+1
+      write([query(`UPDATE notification_hub_settings SET value=json_set(value,'$.enabled',json('false')),version=version+1
         WHERE kind='providers' AND id=? AND json_extract(value,'$.enabled')=1`, item)], "destination_disable", item, releaseDeferredDeliveries("providers", item, Date.now()));
       break;
     }
@@ -211,10 +211,10 @@ async function main() {
       const publisher = id(args[3]);
       const registration = parseSetting("services", { label: args[1], publisher });
       const route = parseSetting("routing", { label: registration.label, service, event: "*", destination });
-      write([query(`INSERT INTO settings(kind,id,value)
-        SELECT 'services',?,? FROM settings WHERE kind='providers' AND id=? AND json_extract(value,'$.enabled')=1
+      write([query(`INSERT INTO notification_hub_settings(kind,id,value)
+        SELECT 'services',?,? FROM notification_hub_settings WHERE kind='providers' AND id=? AND json_extract(value,'$.enabled')=1
         UNION ALL
-        SELECT 'routing',?,? FROM settings WHERE kind='providers' AND id=? AND json_extract(value,'$.enabled')=1`,
+        SELECT 'routing',?,? FROM notification_hub_settings WHERE kind='providers' AND id=? AND json_extract(value,'$.enabled')=1`,
       service, JSON.stringify(registration), destination, service, JSON.stringify(route), destination)],
       "service_register", service);
       break;
@@ -223,8 +223,8 @@ async function main() {
       need(1);
       const service = id(args[0]);
       const key = randomBytes(32).toString("base64url");
-      write([query(`INSERT INTO service_keys(service,digest)
-        SELECT id,? FROM settings WHERE kind='services' AND id=?
+      write([query(`INSERT INTO notification_hub_service_keys(service,digest)
+        SELECT id,? FROM notification_hub_settings WHERE kind='services' AND id=?
         ON CONFLICT(service) DO UPDATE SET digest=excluded.digest`, await digest(key), service)], "service_key_rotate", service);
       console.log(key);
       break;
@@ -232,15 +232,15 @@ async function main() {
     case "service-key-revoke": {
       need(1);
       const service = id(args[0]);
-      write([query("DELETE FROM service_keys WHERE service=?", service)], "service_key_revoke", service);
+      write([query("DELETE FROM notification_hub_service_keys WHERE service=?", service)], "service_key_revoke", service);
       break;
     }
     case "failures": {
       need(0);
       const result = execute([
-        query(`SELECT id,destination,status,attempts,error FROM deliveries
+        query(`SELECT id,destination,status,attempts,error FROM notification_hub_deliveries
           WHERE status IN ('failed','uncertain','canceled') ORDER BY created_at DESC LIMIT 50`),
-        query(`SELECT id,action_id,status,attempts,error FROM action_jobs
+        query(`SELECT id,action_id,status,attempts,error FROM notification_hub_action_jobs
           WHERE status IN ('failed','uncertain','canceled') ORDER BY created_at DESC LIMIT 50`)
       ]);
       console.log(JSON.stringify({ deliveries: result[0].results, actions: result[1].results }));
@@ -257,13 +257,13 @@ async function main() {
     case "action-reconcile": {
       need(2);
       if (!z.uuid().safeParse(args[0]).success || !["sent", "failed"].includes(args[1])) throw new Error("Invalid job ID or result.");
-      write([query(`UPDATE action_jobs SET status=?,finished_at=?,error=NULL,reference=NULL
+      write([query(`UPDATE notification_hub_action_jobs SET status=?,finished_at=?,error=NULL,reference=NULL
         WHERE status='uncertain' AND id=?`, args[1], Date.now(), args[0])], "action_reconcile", args[0]);
       break;
     }
     case "status": {
       need(0, 1);
-      const [row] = execute([query("SELECT count(*) AS deliveries FROM deliveries WHERE status IN ('pending','sending')")]);
+      const [row] = execute([query("SELECT count(*) AS deliveries FROM notification_hub_deliveries WHERE status IN ('pending','sending')")]);
       if (args[0]) {
         const response = await fetch(origin(args[0], !options.remote) + "/health", {
           redirect: "error", signal: AbortSignal.timeout(5000)

@@ -3,6 +3,9 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "exports": {
+    "./runtime": "./apps/worker/src/index.ts"
+  },
   "packageManager": "pnpm@11.25.0",
   "engines": {
     "node": ">=24"

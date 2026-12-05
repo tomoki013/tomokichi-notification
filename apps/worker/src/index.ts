@@ -2,6 +2,7 @@ import { Hono, type Handler } from "hono";
 import { z } from "zod";
 import { connections, identifier, type Job, type Provider } from "../../../packages/contracts/index.ts";
 import { readJson } from "../../../packages/contracts/http.ts";
+import { handleQueue } from "./queue.ts";
 import { Database } from "../../../packages/core/db.ts";
 import { secretEquals } from "../../../packages/core/crypto.ts";
 import { Jobs } from "../../../packages/core/jobs.ts";
@@ -11,7 +12,9 @@ import { Views } from "../../../packages/management/views.ts";
 import { MockProvider } from "../../../packages/providers/mock/index.ts";
 import { TelegramInteraction, TelegramProvider, telegramSecret, telegramToken } from "../../../packages/providers/telegram/index.ts";
 
-type Bindings = Env & {
+export interface NotificationBindings {
+  DB: D1Database;
+  JOBS: Queue;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   ACTION_CONNECTIONS?: string;
@@ -20,13 +23,13 @@ type Bindings = Env & {
 const day = 86_400_000;
 const jobSchema = z.strictObject({ kind: z.enum(["delivery", "action"]), id: z.uuid() });
 
-export function createNotifications(env: Pick<Env, "DB" | "JOBS">, db = new Database(env.DB)) {
+export function createNotifications(env: Pick<NotificationBindings, "DB" | "JOBS">, db = new Database(env.DB)) {
   return new Notifications(db, async jobs => {
     await env.JOBS.sendBatch(jobs.map(body => ({ body, contentType: "json" })));
   });
 }
 
-function system(env: Bindings) {
+function system(env: NotificationBindings) {
   const db = new Database(env.DB);
   const providers = new Map<string, Provider>([["mock", new MockProvider()]]);
   if (env.TELEGRAM_BOT_TOKEN && telegramToken.test(env.TELEGRAM_BOT_TOKEN)) {
@@ -48,19 +51,19 @@ function system(env: Bindings) {
   };
 }
 
-const app = new Hono<{ Bindings: Bindings }>();
+const app = new Hono<{ Bindings: NotificationBindings }>();
 app.onError((_error, context) => {
   console.error(JSON.stringify({ event: "http_operation_failed" }));
   return context.json({ error: "unavailable" }, 503);
 });
 app.get("/health", async context => {
-  await context.env.DB.prepare("SELECT 1 FROM settings LIMIT 1").all();
+  await context.env.DB.prepare("SELECT 1 FROM notification_hub_settings LIMIT 1").all();
   return context.json({ status: "ok" }, 200, { "cache-control": "no-store" });
 });
-const intake: Handler<{ Bindings: Bindings }> = async context => {
+const intake: Handler<{ Bindings: NotificationBindings }> = async context => {
   const service = identifier.safeParse(context.req.param("service"));
   const bearer = /^Bearer ([A-Za-z0-9_-]{32,200})$/i.exec(context.req.header("authorization") ?? "");
-  if (!service.success || !bearer) return context.json({ error: "unauthorized" }, 401);
+  if (!service.success || !bearer?.[1]) return context.json({ error: "unauthorized" }, 401);
   let payload;
   try {
     payload = await readJson(context.req.raw);
@@ -96,7 +99,7 @@ app.post("/v1/telegram/webhook", async context => {
   const item = adapter.parse(raw);
   if (!item) return context.json({ status: "ok" });
   const { db, management } = system(context.env);
-  const claimed = await db.run(`INSERT INTO interaction_receipts(provider,update_id,created_at)
+  const claimed = await db.run(`INSERT INTO notification_hub_interaction_receipts(provider,update_id,created_at)
     VALUES (?,?,?) ON CONFLICT DO NOTHING`, item.identity.provider, item.receipt, Date.now());
   if (!claimed) return context.json({ status: "ok" });
 
@@ -116,32 +119,31 @@ app.post("/v1/telegram/webhook", async context => {
   return context.json({ status: "ok" });
 });
 
+export const notificationFetch = app.fetch;
+
+export async function processNotificationJob(body: unknown, env: NotificationBindings) {
+  const item = jobSchema.safeParse(body);
+  if (!item.success) return;
+  const { jobs } = system(env);
+  await jobs.run(item.data satisfies Job);
+}
+
+export async function maintainNotifications(env: NotificationBindings) {
+  const { db, notifications, jobs } = system(env);
+  const now = Date.now();
+  await notifications.wake(await jobs.due(now));
+  await db.batch([
+    { sql: "DELETE FROM notification_hub_sessions WHERE expires_at<=?", values: [now] },
+    { sql: "DELETE FROM notification_hub_interaction_receipts WHERE created_at<?", values: [now - 7 * day] }
+  ]);
+}
+
 export default {
-  fetch: app.fetch,
-  async queue(batch: MessageBatch<unknown>, env: Bindings) {
-    const { jobs } = system(env);
-    await Promise.all(batch.messages.map(async message => {
-      const item = jobSchema.safeParse(message.body);
-      if (!item.success) {
-        message.ack();
-        return;
-      }
-      try {
-        await jobs.run(item.data satisfies Job);
-        message.ack();
-      } catch {
-        console.error(JSON.stringify({ event: "queue_job_failed" }));
-        message.retry();
-      }
-    }));
+  fetch: notificationFetch,
+  async queue(batch: MessageBatch<unknown>, env: NotificationBindings) {
+    await handleQueue(batch, body => processNotificationJob(body, env));
   },
-  async scheduled(_event: ScheduledController, env: Bindings) {
-    const { db, notifications, jobs } = system(env);
-    const now = Date.now();
-    await notifications.wake(await jobs.due(now));
-    await db.batch([
-      { sql: "DELETE FROM sessions WHERE expires_at<=?", values: [now] },
-      { sql: "DELETE FROM interaction_receipts WHERE created_at<?", values: [now - 7 * day] }
-    ]);
+  async scheduled(_event: ScheduledController, env: NotificationBindings) {
+    await maintainNotifications(env);
   }
-} satisfies ExportedHandler<Bindings>;
+} satisfies ExportedHandler<NotificationBindings>;

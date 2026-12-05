@@ -13,6 +13,6 @@ export async function secretEquals(value: string, expected: string): Promise<boo
   const a = new Uint8Array(left);
   const b = new Uint8Array(right);
   let mismatch = 0;
-  for (let i = 0; i < a.length; i++) mismatch |= a[i] ^ b[i];
+  for (let i = 0; i < a.length; i++) mismatch |= (a[i] ?? 0) ^ (b[i] ?? 0);
   return mismatch === 0;
 }

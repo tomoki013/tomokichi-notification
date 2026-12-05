@@ -18,7 +18,7 @@ const statusLabels: Record<string, string> = {
   failed: "失敗", uncertain: "成否不明", canceled: "停止"
 };
 const deliverySelect = `SELECT d.id,d.destination,d.status,d.attempts,d.error,
-  (SELECT id FROM deliveries WHERE retry_of=d.id) AS retry FROM deliveries d`;
+  (SELECT id FROM notification_hub_deliveries WHERE retry_of=d.id) AS retry FROM notification_hub_deliveries d`;
 const stamp = (time: number) => new Date(time).toISOString().slice(0, 16).replace("T", " ") + " UTC";
 const short = (value: string) => Array.from(value.replace(/[\r\n]/g, " ")).slice(0, 35).join("");
 const detail = (text: string, back: Screen, buttons: Draft["buttons"] = [], minimum?: Role): Draft =>
@@ -46,8 +46,8 @@ export class Views {
         const start = new Date(now);
         start.setUTCHours(0, 0, 0, 0);
         const counts = await this.db.first<{ today: number; pending: number }>(`
-          SELECT (SELECT count(*) FROM notifications WHERE created_at>=?) AS today,
-          (SELECT count(*) FROM notifications WHERE ${pending}) AS pending`, start.getTime());
+          SELECT (SELECT count(*) FROM notification_hub_notifications WHERE created_at>=?) AS today,
+          (SELECT count(*) FROM notification_hub_notifications WHERE ${pending}) AS pending`, start.getTime());
         const available: Command[] = ["notifications", "pending", "history", "failed", "status", "help"];
         if (operation) available.push("actions", "test");
         if (admin) available.push("routing", "providers", "services", "templates", "operators", "audit", "settings");
@@ -66,16 +66,16 @@ export class Views {
       case "notifications":
       case "pending": {
         const rows = await this.db.all<Notification>(`SELECT id,title,service,kind,requires_action,acknowledged_at,resolved_at
-          FROM notifications ${to.screen === "pending" ? `WHERE ${pending}` : ""}
+          FROM notification_hub_notifications ${to.screen === "pending" ? `WHERE ${pending}` : ""}
           ORDER BY created_at DESC,id LIMIT ? OFFSET ?`, limit, offset);
         return this.list(to, page, rows, row => open(short(row.title), { screen: "notification", id: row.id, origin: to.screen }));
       }
       case "notification": {
-        const row = await this.db.first<Notification>("SELECT * FROM notifications WHERE id=?", to.id);
+        const row = await this.db.first<Notification>("SELECT * FROM notification_hub_notifications WHERE id=?", to.id);
         const back: Screen = { screen: to.origin ?? "notifications" };
         if (!row) return detail("通知が見つかりません。", back);
         const states = await this.db.all<{ status: string; count: number }>(
-          "SELECT status,count(*) AS count FROM deliveries WHERE notification_id=? GROUP BY status", row.id);
+          "SELECT status,count(*) AS count FROM notification_hub_deliveries WHERE notification_id=? GROUP BY status", row.id);
         const buttons = [];
         if (operation && !row.acknowledged_at) buttons.push(prepare("確認済みにする",
           { type: "notification", id: row.id, operation: "acknowledge" }));
@@ -109,7 +109,7 @@ export class Views {
       }
       case "actionHistory": {
         if (!operation) return detail("この操作に必要な権限がありません。", menu);
-        const rows = await this.db.all<ActionJob>(`SELECT id,action_id,status,attempts,error FROM action_jobs
+        const rows = await this.db.all<ActionJob>(`SELECT id,action_id,status,attempts,error FROM notification_hub_action_jobs
           ${admin ? "" : "WHERE operator_id=?"} ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?`,
         ...(admin ? [] : [actor.id]), limit, offset);
         return this.list(to, page, rows, row => open(`${row.action_id} / ${statusLabels[row.status]}`,
@@ -118,7 +118,7 @@ export class Views {
       case "actionJob": {
         const back: Screen = { screen: "actionHistory" };
         if (!operation) return detail("この操作に必要な権限がありません。", menu);
-        const row = await this.db.first<ActionJob>(`SELECT id,action_id,status,attempts,error FROM action_jobs
+        const row = await this.db.first<ActionJob>(`SELECT id,action_id,status,attempts,error FROM notification_hub_action_jobs
           WHERE id=? ${admin ? "" : "AND operator_id=?"}`, to.id, ...(admin ? [] : [actor.id]));
         if (!row) return detail("操作記録が見つかりません。", back, [], "operator");
         return detail([row.action_id, statusLabels[row.status], `試行 ${row.attempts} 回`, row.error]
@@ -133,7 +133,7 @@ export class Views {
           return detail("この操作に必要な権限がありません。", menu);
         }
         const rows = to.screen === "actions" && !admin
-          ? (await this.db.all<{ id: string; version: number; value: string }>(`SELECT id,version,value FROM settings
+          ? (await this.db.all<{ id: string; version: number; value: string }>(`SELECT id,version,value FROM notification_hub_settings
             WHERE kind='actions' AND json_extract(value,'$.enabled')=1
               AND coalesce(json_extract(value,'$.minimumRole'),'operator')='operator'
             ORDER BY id LIMIT ? OFFSET ?`, limit, offset)).map(row => ({
@@ -152,13 +152,13 @@ export class Views {
         return this.config(to.kind, to.id, actor, now);
       case "operators": {
         if (!admin) return detail("この操作に必要な権限がありません。", menu);
-        const rows = await this.db.all<Operator>("SELECT id,role,enabled FROM operators ORDER BY id LIMIT ? OFFSET ?", limit, offset);
+        const rows = await this.db.all<Operator>("SELECT id,role,enabled FROM notification_hub_operators ORDER BY id LIMIT ? OFFSET ?", limit, offset);
         return this.list(to, page, rows, row => open(`${row.id} / ${row.role}`, { screen: "operator", id: row.id }), "admin");
       }
       case "operator": {
         if (!admin) return detail("この操作に必要な権限がありません。", menu);
         const back: Screen = { screen: "operators" };
-        const row = await this.db.first<Operator>("SELECT id,role,enabled FROM operators WHERE id=?", to.id);
+        const row = await this.db.first<Operator>("SELECT id,role,enabled FROM notification_hub_operators WHERE id=?", to.id);
         if (!row) return detail("運営者が見つかりません。", back, [], "admin");
         const buttons = [];
         if (ranks[row.role] < ranks.admin) {
@@ -172,7 +172,7 @@ export class Views {
       case "audit": {
         if (!admin) return detail("この操作に必要な権限がありません。", menu);
         const rows = await this.db.all<{ actor: string; operation: string; target: string; created_at: number }>(
-          "SELECT actor,operation,target,created_at FROM audit ORDER BY id DESC LIMIT ? OFFSET ?", limit, offset);
+          "SELECT actor,operation,target,created_at FROM notification_hub_audit ORDER BY id DESC LIMIT ? OFFSET ?", limit, offset);
         return {
           text: ["監査ログ", ...rows.slice(0, pageSize).map(row =>
             `${stamp(row.created_at)}  ${row.actor}  ${row.operation}  ${row.target}`)].join("\n"),
@@ -183,7 +183,7 @@ export class Views {
         const [counts, health] = await Promise.all([
           this.db.first<{ pending: number; failed: number }>(`SELECT
             count(*) FILTER (WHERE status IN ('pending','sending')) AS pending,
-            count(*) FILTER (WHERE status IN ('failed','uncertain')) AS failed FROM deliveries`),
+            count(*) FILTER (WHERE status IN ('failed','uncertain')) AS failed FROM notification_hub_deliveries`),
           Promise.all([...this.providers].map(async ([id, provider]) => {
             const ok = await provider.health().catch(() => false);
             return `${id}  ${ok ? "接続可能" : "応答なし"}`;

@@ -24,5 +24,5 @@ export async function readJson(request: Request | Response, maxBytes = 16_384): 
     buffer.set(chunk, offset);
     offset += chunk.length;
   }
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer));
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(buffer));
 }

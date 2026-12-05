@@ -23,12 +23,12 @@ export class Notifications {
   }
 
   async accept(service: string, key: string, input: unknown, now = Date.now()) {
-    const stored = await this.db.first<{ digest: string }>(`SELECT k.digest FROM service_keys k
-      JOIN settings s ON s.kind='services' AND s.id=k.service
+    const stored = await this.db.first<{ digest: string }>(`SELECT k.digest FROM notification_hub_service_keys k
+      JOIN notification_hub_settings s ON s.kind='services' AND s.id=k.service
       WHERE k.service=? AND json_extract(s.value,'$.enabled')=1`, service);
     if (!stored || !await secretEquals(await digest(key), stored.digest)) return { status: "unauthorized" } as const;
     const grant = query(`EXISTS (
-      SELECT 1 FROM service_keys k JOIN settings s ON s.kind='services' AND s.id=k.service
+      SELECT 1 FROM notification_hub_service_keys k JOIN notification_hub_settings s ON s.kind='services' AND s.id=k.service
       WHERE k.service=? AND k.digest=? AND json_extract(s.value,'$.enabled')=1
     )`, service, stored.digest);
     return this.acceptAuthorized(service, input, grant, now);
@@ -36,7 +36,7 @@ export class Notifications {
 
   async acceptFromPublisher(service: string, publisher: string, input: unknown, now = Date.now()) {
     const grant = query(`EXISTS (
-      SELECT 1 FROM settings WHERE kind='services' AND id=?
+      SELECT 1 FROM notification_hub_settings WHERE kind='services' AND id=?
       AND json_extract(value,'$.enabled')=1 AND json_extract(value,'$.publisher')=?
     )`, service, publisher);
     if (!await this.db.first(`SELECT 1 WHERE ${grant.sql}`, ...grant.values)) return { status: "ignored" } as const;
@@ -50,7 +50,7 @@ export class Notifications {
     const item = parsed.data;
     const fingerprint = await digest(JSON.stringify(item));
     const previous = () => this.db.first<{ id: string; fingerprint: string }>(
-      `SELECT id,fingerprint FROM notifications WHERE service=? AND event_id=? AND ${grant.sql}`,
+      `SELECT id,fingerprint FROM notification_hub_notifications WHERE service=? AND event_id=? AND ${grant.sql}`,
       service, item.id, ...grant.values);
     const existing = await previous();
     if (existing) return existing.fingerprint === fingerprint
@@ -59,9 +59,9 @@ export class Notifications {
 
     const routes = await this.db.all<{ destination: string; target: string; template: string | null }>(`
       SELECT json_extract(r.value,'$.destination') AS destination, d.value AS target, t.value AS template
-      FROM settings r
-      JOIN settings d ON d.kind='providers' AND d.id=json_extract(r.value,'$.destination')
-      LEFT JOIN settings t ON t.kind='templates' AND t.id=json_extract(r.value,'$.template')
+      FROM notification_hub_settings r
+      JOIN notification_hub_settings d ON d.kind='providers' AND d.id=json_extract(r.value,'$.destination')
+      LEFT JOIN notification_hub_settings t ON t.kind='templates' AND t.id=json_extract(r.value,'$.template')
         AND json_extract(t.value,'$.enabled')=1
       WHERE r.kind='routing' AND json_extract(r.value,'$.enabled')=1
         AND json_extract(d.value,'$.enabled')=1
@@ -69,8 +69,8 @@ export class Notifications {
         AND json_extract(r.value,'$.event') IN (?, '*')
         AND (json_extract(r.value,'$.template') IS NULL OR t.id IS NOT NULL)
         AND NOT EXISTS (
-          SELECT 1 FROM settings x
-          LEFT JOIN settings xt ON xt.kind='templates' AND xt.id=json_extract(x.value,'$.template')
+          SELECT 1 FROM notification_hub_settings x
+          LEFT JOIN notification_hub_settings xt ON xt.kind='templates' AND xt.id=json_extract(x.value,'$.template')
             AND json_extract(xt.value,'$.enabled')=1
           WHERE x.kind='routing' AND x.id<r.id AND json_extract(x.value,'$.enabled')=1
             AND json_extract(x.value,'$.destination')=d.id
@@ -83,7 +83,7 @@ export class Notifications {
 
     const id = crypto.randomUUID();
     const jobs: Job[] = [];
-    const statements = [query(`INSERT INTO notifications
+    const statements = [query(`INSERT INTO notification_hub_notifications
       (id,service,event_id,fingerprint,kind,title,body,requires_action,created_at)
       SELECT ?,?,?,?,?,?,?,?,? WHERE ${grant.sql} ON CONFLICT(service,event_id) DO NOTHING`,
     id, service, item.id, fingerprint, item.kind, item.title, item.body, Number(item.requiresAction), now,
@@ -97,12 +97,12 @@ export class Notifications {
       const delivery = crypto.randomUUID();
       const text = Array.from(rendered.trim() || item.title).slice(0, 1800).join("");
       jobs.push({ kind: "delivery", id: delivery });
-      statements.push(query(`INSERT INTO deliveries(id,notification_id,destination,destination_identity,text,status,available_at,created_at)
-        SELECT ?,id,?,?,?,'pending',?,? FROM notifications WHERE id=?`,
+      statements.push(query(`INSERT INTO notification_hub_deliveries(id,notification_id,destination,destination_identity,text,status,available_at,created_at)
+        SELECT ?,id,?,?,?,'pending',?,? FROM notification_hub_notifications WHERE id=?`,
       delivery, route.destination, await destinationIdentity(target), text, now, now, id));
     }
     const [insert] = await this.db.batch(statements);
-    if (insert.meta.changes === 0) {
+    if (!insert?.meta.changes) {
       const winner = await previous();
       if (!winner) return { status: "unauthorized" } as const;
       return winner.fingerprint === fingerprint

@@ -65,9 +65,9 @@ export type Connections = z.infer<typeof connections>;
 export function actionRole(registry: Connections, action: Extract<Settings["actions"], { mode: "api" }>) {
   if (!Object.hasOwn(registry, action.service)) return undefined;
   const connection = registry[action.service];
-  if (!connection.endpoint || !connection.token || !Object.hasOwn(connection.operations, action.operation)) return undefined;
+  if (!connection?.endpoint || !connection.token || !Object.hasOwn(connection.operations, action.operation)) return undefined;
   const floor = connection.operations[action.operation];
-  return ranks[floor] > ranks[action.minimumRole] ? floor : action.minimumRole;
+  return floor && ranks[floor] > ranks[action.minimumRole] ? floor : action.minimumRole;
 }
 
 export type DeliveryResult =

@@ -18,7 +18,7 @@ interface Action extends Lease {
   reference: string | null;
 }
 
-const tables = { delivery: "deliveries", action: "action_jobs" } as const;
+const tables = { delivery: "notification_hub_deliveries", action: "notification_hub_action_jobs" } as const;
 const maxAttempts = 5;
 const leaseTime = 90_000;
 
@@ -40,9 +40,9 @@ export class Jobs {
 
     const result = "destination" in claim ? await this.deliver(claim, now) : await this.action(claim);
     if ("defer" in result) {
-      await this.db.run(`UPDATE deliveries SET status='pending',available_at=max(
-        ?, coalesce((SELECT json_extract(value,'$.snoozeUntil') FROM settings WHERE kind='settings' AND id='global'),0),
-        coalesce((SELECT json_extract(value,'$.snoozeUntil') FROM settings WHERE kind='providers' AND id=?),0)
+      await this.db.run(`UPDATE notification_hub_deliveries SET status='pending',available_at=max(
+        ?, coalesce((SELECT json_extract(value,'$.snoozeUntil') FROM notification_hub_settings WHERE kind='settings' AND id='global'),0),
+        coalesce((SELECT json_extract(value,'$.snoozeUntil') FROM notification_hub_settings WHERE kind='providers' AND id=?),0)
       ), attempts=attempts-1,error='snoozed',lease=NULL,lease_until=NULL
         WHERE id=? AND lease=? AND status='sending'`, now + 60_000, result.defer, job.id, lease);
       return;
@@ -88,7 +88,7 @@ export class Jobs {
     const guard = permission({
       id: item.operator_id, provider: item.provider, account: item.external_id
     }, minimum);
-    const allowed = await this.db.first<{ ok: number }>(`SELECT 1 AS ok FROM settings
+    const allowed = await this.db.first<{ ok: number }>(`SELECT 1 AS ok FROM notification_hub_settings
       WHERE kind='services' AND id=? AND json_extract(value,'$.enabled')=1 AND ${guard.sql}`,
     action.value.service, ...guard.values);
     if (!allowed) return { status: "canceled", code: "action_not_permitted" };

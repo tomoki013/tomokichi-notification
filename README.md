@@ -32,4 +32,4 @@ Queue が処理を終えると `inbox` の状態が `sent` になります。同
 - [SDK・イベント・Provider・Interaction Adapter・業務操作の拡張](docs/EXTENDING.md)
 - [設計](ARCHITECTURE.md)、[コントリビューション](CONTRIBUTING.md)、[セキュリティと脆弱性報告](SECURITY.md)
 
-ライセンスは検討中です。
+ライセンスは [MIT](LICENSE) です。

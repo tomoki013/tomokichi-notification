@@ -17,6 +17,5 @@
   }],
   "queues": {
     "consumers": [{ "queue": "notification-hub-jobs", "max_batch_size": 10, "max_retries": 3 }]
-  },
-  "triggers": { "crons": ["* * * * *"] }
+  }
 }

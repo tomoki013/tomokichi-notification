@@ -110,12 +110,12 @@ export class TelegramInteraction implements InteractionAdapter<unknown, Context>
     let input: Input | null = null;
     if (callback?.data) {
       const result = buttonData.exec(callback.data);
-      if (result) input = { kind: "button", token: result[1], index: Number(result[2]) };
+      if (result?.[1]) input = { kind: "button", token: result[1], index: Number(result[2]) };
     } else if (message?.text) {
       const reply = message.reply_to_message;
       const botId = this.token.split(":", 1)[0];
       const match = reply?.from?.is_bot && String(reply.from.id) === botId && reply.text && marker.exec(reply.text);
-      input = match ? { kind: "text", token: match[1], text: message.text } : parseTextCommand(message.text);
+      input = match && match[1] ? { kind: "text", token: match[1], text: message.text } : parseTextCommand(message.text);
       if (input?.kind === "text") context.deleteMessage = message.message_id;
     }
     return input && { identity, input, context, receipt: String(update_id) };

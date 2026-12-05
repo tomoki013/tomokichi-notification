@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import worker from "../apps/worker/src/index.ts";
+import gateway from "../apps/worker/src/gateway.ts";
 import type { Connections, Job, Provider } from "../packages/contracts/index.ts";
 import { digest } from "../packages/core/crypto.ts";
 import { Database } from "../packages/core/db.ts";
@@ -36,22 +37,22 @@ let providers: Map<string, Provider>;
 beforeAll(async () => {
   miniflare = new Miniflare(convertV4MiniflareOptions({
     modules: true, script: "export default {fetch(){return new Response('ok')}}",
-    d1Databases: { DB: "test" }, queueProducers: { JOBS: "test-jobs" }
+    d1Databases: { DB: "test", UPGRADE: "legacy-upgrade" }, queueProducers: { JOBS: "test-jobs" }
   }));
   db = new Database(await miniflare.getD1Database("DB"));
-  const migration = await readFile(new URL("../migrations/0001_initial.sql", import.meta.url), "utf8");
+  const migration = await readFile(new URL("../shared-migrations/0001_initial.sql", import.meta.url), "utf8");
   await db.binding.batch(migration.split(";").map(sql => sql.trim()).filter(Boolean).map(sql => db.binding.prepare(sql)));
 });
 
 afterAll(async () => { await miniflare?.dispose(); });
 
 beforeEach(async () => {
-  for (const table of ["action_jobs", "audit", "sessions", "accounts", "operators", "deliveries",
-    "notifications", "settings", "service_keys", "interaction_receipts"]) {
+  for (const table of ["notification_hub_action_jobs", "notification_hub_audit", "notification_hub_sessions", "notification_hub_accounts", "notification_hub_operators", "notification_hub_deliveries",
+    "notification_hub_notifications", "notification_hub_settings", "notification_hub_service_keys", "notification_hub_interaction_receipts"]) {
     await db.run(`DELETE FROM ${table}`);
   }
-  await db.run("INSERT INTO operators(id,role) VALUES ('owner','owner'),('agent','operator')");
-  await db.run("INSERT INTO accounts(provider,external_id,operator_id) VALUES ('test','100','owner'),('test','200','agent')");
+  await db.run("INSERT INTO notification_hub_operators(id,role) VALUES ('owner','owner'),('agent','operator')");
+  await db.run("INSERT INTO notification_hub_accounts(provider,external_id,operator_id) VALUES ('test','100','owner'),('test','200','agent')");
   const destination = { label: "Mock", provider: "mock", address: "inbox", enabled: true, snoozeUntil: 0 };
   await db.batch([
     writeSetting("services", "sample", { label: "Sample", enabled: true }, 0),
@@ -60,7 +61,7 @@ beforeEach(async () => {
     writeSetting("routing", "a", { label: "First", service: "sample", event: "*", destination: "mock", template: "short", enabled: true }, 0),
     writeSetting("routing", "b", { label: "Second", service: "*", event: "*", destination: "mock", enabled: true }, 0)
   ]);
-  await db.run("INSERT INTO service_keys VALUES (?,?)", "sample", await digest(key));
+  await db.run("INSERT INTO notification_hub_service_keys VALUES (?,?)", "sample", await digest(key));
   queued = [];
   providers = new Map([["mock", new MockProvider()]]);
   notices = new Notifications(db, async items => { queued.push(...items); });
@@ -86,6 +87,39 @@ function reply(view: View, text: string, identity = owner) {
 const sample = (id: string) => ({ id, kind: "incident", title: `Alert ${id}`, body: "Sample", requiresAction: true });
 const buttonLabels = (view: View) => view.buttons.map(button => button.label);
 
+test("moves the original standalone schema without losing existing notifications and deliveries", async () => {
+  const upgrade = new Database(await miniflare.getD1Database("UPGRADE"));
+  for (const file of ["0001_initial.sql", "0002_notification_namespace.sql"]) {
+    const sql = await readFile(new URL(`../migrations/${file}`, import.meta.url), "utf8");
+    const statements = sql.split("\n").filter(line => !line.startsWith("--")).join("\n")
+      .split(";").map(statement => statement.trim()).filter(Boolean);
+    await upgrade.binding.batch(statements.map(statement => upgrade.binding.prepare(statement)));
+    if (file === "0001_initial.sql") {
+      await upgrade.run(`INSERT INTO notifications(id,service,event_id,fingerprint,kind,title,body,requires_action,created_at)
+        VALUES ('one','example','first','digest','sample','Title','Body',0,1)`);
+      await upgrade.run(`INSERT INTO deliveries(id,notification_id,destination,destination_identity,text,status,available_at,created_at)
+        VALUES ('delivery','one','inbox','address','Body','sent',1,1)`);
+    }
+  }
+  expect(await upgrade.first("SELECT title FROM notification_hub_notifications")).toEqual({ title: "Title" });
+  expect(await upgrade.first("SELECT status FROM notification_hub_deliveries")).toEqual({ status: "sent" });
+  await upgrade.run("DELETE FROM notification_hub_notifications WHERE id='one'");
+  expect(await upgrade.first("SELECT * FROM notification_hub_deliveries")).toBeNull();
+});
+
+test("the public gateway only forwards notification routes", async () => {
+  const fetch = vi.fn(async () => new Response("forwarded"));
+  const env = { NOTIFICATION_CORE: { fetch, processJob: async () => {}, maintain: async () => {} } };
+  const dispatch = (url: string, method = "GET") => gateway.fetch(new Request(`https://example.test${url}`, { method }), env);
+  expect((await dispatch("/internal/health")).status).toBe(404);
+  expect((await dispatch("/v1/events/example", "GET")).status).toBe(404);
+  expect((await dispatch("/v1/events/example/path", "POST")).status).toBe(404);
+  expect(fetch).toHaveBeenCalledTimes(0);
+  expect(await (await dispatch("/health")).text()).toBe("forwarded");
+  expect(await (await dispatch("/v1/events/example", "POST")).text()).toBe("forwarded");
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 describe("notification delivery", () => {
   test("authenticates, deduplicates concurrent acceptance, uses one route per destination and delivers once", async () => {
     expect(await notices.accept("sample", "invalid", sample("one"), now)).toEqual({ status: "unauthorized" });
@@ -100,7 +134,7 @@ describe("notification delivery", () => {
     providers.set("mock", { send, health: async () => true });
     await Promise.all([jobs.run(queued[0], now), jobs.run(queued[0], now)]);
     expect(send).toHaveBeenCalledExactlyOnceWith("inbox", "incident Alert one", queued[0].id);
-    expect(await db.first("SELECT status,attempts FROM deliveries")).toEqual({ status: "sent", attempts: 1 });
+    expect(await db.first("SELECT status,attempts FROM notification_hub_deliveries")).toEqual({ status: "sent", attempts: 1 });
   });
 
   test("accepts only enabled services registered to the binding publisher", async () => {
@@ -125,10 +159,10 @@ describe("notification delivery", () => {
     await db.batch([writeSetting("settings", "global", { enabled: true, snoozeUntil: now + 120_000 }, 0)]);
     await jobs.run(job, now);
     expect(await jobs.due(now + 60_000)).toEqual([]);
-    expect(await db.first("SELECT status,attempts FROM deliveries")).toEqual({ status: "pending", attempts: 0 });
-    await db.run("UPDATE settings SET value=json_set(value,'$.address','changed') WHERE kind='providers'");
+    expect(await db.first("SELECT status,attempts FROM notification_hub_deliveries")).toEqual({ status: "pending", attempts: 0 });
+    await db.run("UPDATE notification_hub_settings SET value=json_set(value,'$.address','changed') WHERE kind='providers'");
     await jobs.run(job, now + 120_000);
-    expect(await db.first("SELECT status,error FROM deliveries")).toEqual({ status: "canceled", error: "destination_changed" });
+    expect(await db.first("SELECT status,error FROM notification_hub_deliveries")).toEqual({ status: "canceled", error: "destination_changed" });
   });
 
   test("releases a deferred delivery when an operator ends a snooze", async () => {
@@ -142,7 +176,7 @@ describe("notification delivery", () => {
     expect((await click(resume, "確定")).text).toContain("確定");
     expect(await jobs.due(now)).toEqual(queued);
     await jobs.run(queued[0], now);
-    expect(await db.first("SELECT status FROM deliveries")).toEqual({ status: "sent" });
+    expect(await db.first("SELECT status FROM notification_hub_deliveries")).toEqual({ status: "sent" });
   });
 
   test("records ambiguous deliveries and gives a successful replay its own history", async () => {
@@ -155,7 +189,7 @@ describe("notification delivery", () => {
     expect((await click(confirm, "確定")).text).toContain("更新済み");
     providers.set("mock", new MockProvider());
     await jobs.run(queued[1], now);
-    expect(await db.all("SELECT status FROM deliveries ORDER BY rowid")).toEqual([{ status: "uncertain" }, { status: "sent" }]);
+    expect(await db.all("SELECT status FROM notification_hub_deliveries ORDER BY rowid")).toEqual([{ status: "uncertain" }, { status: "sent" }]);
   });
 });
 
@@ -171,7 +205,7 @@ describe("management and sessions", () => {
     expect(detail.text).toContain("未対応");
     const confirm = await click(detail, "対応済みにする");
     expect((await click(confirm, "確定")).text).toContain("確定");
-    expect(await db.first("SELECT acknowledged_at,resolved_at FROM notifications WHERE event_id='0'"))
+    expect(await db.first("SELECT acknowledged_at,resolved_at FROM notification_hub_notifications WHERE event_id='0'"))
       .toEqual({ acknowledged_at: now, resolved_at: now });
   });
 
@@ -185,7 +219,7 @@ describe("management and sessions", () => {
     expect((await click(confirm, "確定", owner, now + sessionDuration)).text).toContain("期限切れ");
     expect((await click(confirm, "取消")).text).toContain("テンプレート");
     expect(await db.config("templates", "new")).toBeNull();
-    expect(JSON.stringify(await db.first("SELECT state FROM sessions"))).not.toContain("Draft");
+    expect(JSON.stringify(await db.first("SELECT state FROM notification_hub_sessions"))).not.toContain("Draft");
   });
 
   test("detects conflicts against CLI writes and rechecks actor authorization", async () => {
@@ -197,11 +231,11 @@ describe("management and sessions", () => {
     expect((await db.config("templates", "short"))?.value.label).toBe("CLI update");
 
     const second = await click(await cmd("settings"), "配信を停止");
-    await db.run("UPDATE operators SET role='viewer' WHERE id='owner'");
+    await db.run("UPDATE notification_hub_operators SET role='viewer' WHERE id='owner'");
     expect((await click(second, "確定")).text).toContain("権限");
     expect(await db.config("settings", "global")).toBeNull();
     expect((await cmd("audit", { ...owner, private: false })).text).toContain("個人チャット");
-    await db.run("DELETE FROM accounts WHERE external_id='100'");
+    await db.run("DELETE FROM notification_hub_accounts WHERE external_id='100'");
     expect((await cmd("menu")).text).toContain("登録されていません");
   });
 
@@ -215,7 +249,7 @@ describe("management and sessions", () => {
     const confirm = await click(list, "Mock");
     const results = await Promise.all([click(confirm, "確定"), click(confirm, "確定")]);
     expect(results.filter(view => view.text.includes("受け付け"))).toHaveLength(1);
-    expect(await db.first("SELECT count(*) AS total FROM deliveries")).toEqual({ total: 1 });
+    expect(await db.first("SELECT count(*) AS total FROM notification_hub_deliveries")).toEqual({ total: 1 });
   });
 
   test("executes registered business actions with stored idempotency and preserves a CLI-only role floor", async () => {
@@ -252,15 +286,15 @@ describe("management and sessions", () => {
     const [, request] = transport.mock.calls[0];
     expect(new Headers(request?.headers).get("idempotency-key")).toBe(job.id);
     expect(request?.redirect).toBe("manual");
-    expect(await db.first("SELECT reference,status FROM action_jobs")).toEqual({ reference: null, status: "sent" });
-    expect(JSON.stringify(await db.all("SELECT * FROM audit"))).not.toContain("REFERENCE-5");
+    expect(await db.first("SELECT reference,status FROM notification_hub_action_jobs")).toEqual({ reference: null, status: "sent" });
+    expect(JSON.stringify(await db.all("SELECT * FROM notification_hub_audit"))).not.toContain("REFERENCE-5");
   });
 });
 
 describe("Telegram adapters", () => {
   const token = "123456:fake-for-test-only-placeholder";
   test("requires the webhook secret and handles each authenticated Telegram update once", async () => {
-    await db.run("INSERT INTO accounts VALUES ('telegram','100','owner')");
+    await db.run("INSERT INTO notification_hub_accounts VALUES ('telegram','100','owner')");
     const secret = "synthetic-secret-for-local-telegram-test";
     const env = { ...await miniflare.getBindings<Env>(), TELEGRAM_BOT_TOKEN: token, TELEGRAM_WEBHOOK_SECRET: secret };
     const pending: Promise<unknown>[] = [];

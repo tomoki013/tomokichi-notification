@@ -17,7 +17,7 @@ pnpm dev
 ```sh
 node --env-file=.env.sample.local examples/publish.ts example-1
 pnpm exec wrangler d1 execute DB --local --command \
-  "SELECT destination,status,attempts FROM deliveries ORDER BY created_at DESC LIMIT 5"
+  "SELECT destination,status,attempts FROM notification_hub_deliveries ORDER BY created_at DESC LIMIT 5"
 ```
 
 ポート 8787 を使用中の場合は `pnpm dev --port 18787` で起動し、送信時の `NOTIFICATION_URL` を `http://127.0.0.1:18787` に指定します。

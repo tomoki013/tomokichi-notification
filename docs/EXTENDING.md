@@ -68,3 +68,11 @@ pnpm admin --remote --config wrangler.local.jsonc \
 このコマンドはサービス登録とルール作成を同時に行います。追加するサービスが同じ受付を使っている場合、アプリ側のコードやシークレットの追加は不要です。新しい種類のイベントを送る場合は共有バックエンドにイベントの生成処理を追加します。
 
 共有問い合わせ基盤からは `contact.received` と `report.received` が届きます。通知は受付番号と既存の管理画面へのリンクを使います。接続元とスラッグの組み合わせが未登録または無効なら `ignored` が返り、通知基盤には保存されません。登録の有効化は以降に発生するイベントに適用されます。公開 HTTP API の連携にはこれまで通りサービス用キーを使います。
+
+## 共有 D1 を使う構成
+
+公開 Worker は `wrangler.gateway.jsonc` を基に構成します。内部の D1 保有 Worker にだけ `tomokichi-notifications/runtime` を組み込みます。通知の受付、Telegram Webhook、Queue 処理と Cron の実行だけを内部 Worker の専用 EntryPoint に委任します。Queue のプロデューサーと Telegram の Secrets は内部 Worker、Queue のコンシューマーは公開 Worker に設定します。
+
+共有 D1 の新規導入には `shared-migrations` を使い、`migrations_table` を `notification_hub_migrations` に設定します。その D1 に接続する管理 CLI にも同じ設定を使います。単独の通知 Worker とその既存 DB は `migrations` を使います。移行は通知テーブルの既存データを保持して `notification_hub_*` に移します。
+
+共有 D1 のバックアップと復元は他の機能のテーブルを含めて実施します。既存の問い合わせデータを持つ D1 に広い SQL 実行権を公開 Worker から付与する必要はありません。

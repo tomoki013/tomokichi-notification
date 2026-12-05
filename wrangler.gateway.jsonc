@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "notification-gateway",
+  "main": "apps/worker/src/gateway.ts",
+  "compatibility_date": "2026-12-05",
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
+  "services": [{
+    "binding": "NOTIFICATION_CORE",
+    "service": "inquiry-core",
+    "entrypoint": "NotificationGateway",
+    "props": { "caller": "notification-gateway" }
+  }],
+  "queues": {
+    "consumers": [{ "queue": "notification-hub-jobs", "max_batch_size": 10, "max_retries": 3 }]
+  },
+  "triggers": { "crons": ["* * * * *"] }
+}

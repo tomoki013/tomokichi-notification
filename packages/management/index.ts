@@ -27,13 +27,13 @@ export class Management {
   async handle(identity: Identity, input: Input, now = Date.now()): Promise<View> {
     if (!identity.private) return notice("管理操作は認可済みの個人チャットで行ってください。");
     const operator = await this.db.first<{ id: string; role: Role }>(`SELECT o.id,o.role
-      FROM accounts a JOIN operators o ON o.id=a.operator_id
+      FROM notification_hub_accounts a JOIN notification_hub_operators o ON o.id=a.operator_id
       WHERE a.provider=? AND a.external_id=? AND o.enabled=1`, identity.provider, identity.account);
     if (!operator) return notice("このアカウントは管理に登録されていません。");
 
     const actor: Actor = { ...identity, ...operator };
     const scope = scopeOf(actor);
-    const session = await this.db.first<Session>("SELECT token,expires_at,state FROM sessions WHERE scope=?", scope);
+    const session = await this.db.first<Session>("SELECT token,expires_at,state FROM notification_hub_sessions WHERE scope=?", scope);
     if (input.kind === "command") {
       const command = input.command === "start" || input.command === "cancel" ? "menu" : input.command;
       if (!Object.hasOwn(commands, command)) return notice("コマンドを確認するには /help を使用してください。");
@@ -148,9 +148,9 @@ export class Management {
     const guard = permission(actor, required);
     const expires = session && session.expires_at > now ? " AND expires_at>?" : "";
     const statement = session
-      ? query(`UPDATE sessions SET token=?,expires_at=?,state=? WHERE scope=? AND token=?${expires} AND ${guard.sql}`,
+      ? query(`UPDATE notification_hub_sessions SET token=?,expires_at=?,state=? WHERE scope=? AND token=?${expires} AND ${guard.sql}`,
         token, expiresAt, JSON.stringify(state), scope, session.token, ...(expires ? [now] : []), ...guard.values)
-      : query(`INSERT INTO sessions(scope,token,expires_at,state) SELECT ?,?,?,? WHERE ${guard.sql}
+      : query(`INSERT INTO notification_hub_sessions(scope,token,expires_at,state) SELECT ?,?,?,? WHERE ${guard.sql}
         ON CONFLICT(scope) DO NOTHING`, scope, token, expiresAt, JSON.stringify(state), ...guard.values);
     const view: View = {
       text: draft.text,
@@ -188,7 +188,7 @@ export class Management {
         const sql = change.operation === "resolve"
           ? "SET resolved_at=?,acknowledged_at=coalesce(acknowledged_at,?) WHERE id=? AND requires_action=1 AND resolved_at IS NULL"
           : "SET acknowledged_at=? WHERE id=? AND acknowledged_at IS NULL";
-        writes = [query(`UPDATE notifications ${sql} AND ${guard.sql}`, now,
+        writes = [query(`UPDATE notification_hub_notifications ${sql} AND ${guard.sql}`, now,
           ...(change.operation === "resolve" ? [now] : []), change.id)];
         break;
       }
@@ -199,7 +199,7 @@ export class Management {
       case "operator": {
         const update = change.operation === "downgrade" ? "role='viewer'" : `enabled=${Number(change.operation === "enable")}`;
         const condition = change.operation === "downgrade" ? "role='operator'" : `enabled=${Number(change.operation === "disable")}`;
-        writes = [query(`UPDATE operators SET ${update}
+        writes = [query(`UPDATE notification_hub_operators SET ${update}
           WHERE id=? AND role IN ('viewer','operator') AND ${condition} AND ${guard.sql}`, change.id)];
         break;
       }
@@ -208,22 +208,22 @@ export class Management {
         if (!target?.value.enabled || target.version !== change.version) return notice("配信先を有効にしてから操作してください。");
         const identity = await destinationIdentity(target.value);
         writes = [
-          query(`INSERT INTO notifications (id,service,event_id,fingerprint,kind,title,body,requires_action,created_at,acknowledged_at)
+          query(`INSERT INTO notification_hub_notifications (id,service,event_id,fingerprint,kind,title,body,requires_action,created_at,acknowledged_at)
             SELECT ?,'_system',?,?,'test','テスト通知','通知基盤のテスト配信です。',0,?,?
-            FROM settings WHERE kind='providers' AND id=? AND version=? AND ${guard.sql}`,
+            FROM notification_hub_settings WHERE kind='providers' AND id=? AND version=? AND ${guard.sql}`,
           jobId, jobId, jobId, now, now, change.id, change.version),
-          query(`INSERT INTO deliveries(id,notification_id,destination,destination_identity,text,status,available_at,created_at)
-            SELECT ?,id,?,?,'通知基盤のテスト配信です。','pending',?,? FROM notifications WHERE id=?`,
+          query(`INSERT INTO notification_hub_deliveries(id,notification_id,destination,destination_identity,text,status,available_at,created_at)
+            SELECT ?,id,?,?,'通知基盤のテスト配信です。','pending',?,? FROM notification_hub_notifications WHERE id=?`,
           jobId, change.id, identity, now, now, jobId)
         ];
         job = { kind: "delivery", id: jobId };
         break;
       }
       case "action":
-        writes = [query(`INSERT INTO action_jobs
+        writes = [query(`INSERT INTO notification_hub_action_jobs
           (id,action_id,action_version,operator_id,provider,external_id,reference,status,available_at,created_at)
           SELECT ?,s.id,s.version,?,?,?,?,'pending',?,?
-          FROM settings s JOIN settings svc ON svc.kind='services' AND svc.id=json_extract(s.value,'$.service')
+          FROM notification_hub_settings s JOIN notification_hub_settings svc ON svc.kind='services' AND svc.id=json_extract(s.value,'$.service')
           WHERE s.kind='actions' AND s.id=? AND s.version=? AND json_extract(s.value,'$.enabled')=1
             AND json_extract(svc.value,'$.enabled')=1 AND ${guard.sql}`,
         jobId, actor.id, actor.provider, actor.account, change.reference, now, now, change.id, change.version)];
@@ -236,8 +236,8 @@ export class Management {
     const results = await this.db.batch([
       statement, ...writes, audit(actor.id, operation, target, now), ...(release ? [release] : [])
     ]);
-    if (results[0].meta.changes === 0) return notice(stale);
-    if (results[writes.length].meta.changes === 0) return { ...view, text: "対象が更新されました。設定や一覧を開き直してください。" };
+    if (!results[0]?.meta.changes) return notice(stale);
+    if (!results[writes.length]?.meta.changes) return { ...view, text: "対象が更新されました。設定や一覧を開き直してください。" };
     if (job) await this.notifications.wake([job]);
     return { ...view, text: job ? "処理を受け付けました。履歴で結果を確認できます。" : view.text };
   }

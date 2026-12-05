@@ -57,9 +57,9 @@ export function renderView(view: View, capabilities: Capabilities): View {
 
 export function parseTextCommand(text: string): Input | null {
   const selected = /^\/select ([-\w]+)\.(\d+)$/.exec(text);
-  if (selected) return { kind: "button", token: selected[1], index: Number(selected[2]) };
+  if (selected?.[1]) return { kind: "button", token: selected[1], index: Number(selected[2]) };
   const entered = /^\/input ([-\w]+) ([\s\S]+)$/.exec(text);
-  if (entered) return { kind: "text", token: entered[1], text: entered[2] };
+  if (entered?.[1] && entered[2]) return { kind: "text", token: entered[1], text: entered[2] };
   const command = /^\/([a-z]+)(?:@\w+)?\s*$/.exec(text);
-  return command ? { kind: "command", command: command[1] } : null;
+  return command?.[1] ? { kind: "command", command: command[1] } : null;
 }

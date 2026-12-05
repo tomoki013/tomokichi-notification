@@ -96,7 +96,7 @@ export class Jobs {
     try {
       const response = await this.transport(connection.endpoint, {
         method: "POST",
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(8_000),
         headers: {
           "content-type": "application/json",

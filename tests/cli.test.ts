@@ -36,6 +36,11 @@ test("recovers settings and manages account links through CLI with the Bot offli
     await ok(["account-revoke", "telegram", "100"]);
 
     await ok(["config-put", "providers", "ops", "-", "0"], '{"label":"Test","provider":"mock","address":"fail"}');
+    expect((await admin(["service-register", "sample", "Sample", "missing", "support-core"])).code).toBe(1);
+    await ok(["service-register", "sample", "Sample", "ops", "support-core"]);
+    expect((await admin(["service-register", "sample", "Duplicate", "ops", "another-core"])).code).toBe(1);
+    const [service] = JSON.parse(await ok(["config-list", "services"]));
+    expect(JSON.parse(service.value).publisher).toBe("support-core");
     await ok(["destination-disable", "ops"]);
     const [destination] = JSON.parse(await ok(["config-list", "providers"]));
     expect(JSON.parse(destination.value).enabled).toBe(false);

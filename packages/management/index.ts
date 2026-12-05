@@ -107,7 +107,7 @@ export class Management {
     }
     if (ranks[actor.role] < ranks.admin) return { text: forbidden, buttons: [open("戻る", back)], back };
     if (text.length > 2400) return retry("入力が長すぎます。");
-    const parts = form.id ? null : /^([a-z][a-z0-9._-]{0,39})\s+([\s\S]+)$/.exec(text.trim());
+    const parts = form.id ? null : /^(\S+)\s+([\s\S]+)$/.exec(text.trim());
     const id = form.id ?? parts?.[1];
     if (!identifier.safeParse(id).success || !id) return retry("設定 ID と JSON を入力してください。");
     const entry = await this.db.config(form.kind, id);
@@ -121,6 +121,7 @@ export class Management {
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) return retry("JSON オブジェクトを入力してください。");
       const merged = { ...entry?.value, ...patch } as Record<string, unknown>;
       if (form.kind === "routing" && merged.template === null) delete merged.template;
+      if (form.kind === "services" && merged.publisher === null) delete merged.publisher;
       value = parseSetting(form.kind, merged);
     } catch {
       return retry("設定の項目または形式が正しくありません。");

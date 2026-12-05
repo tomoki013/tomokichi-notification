@@ -10,6 +10,7 @@
 | `account-revoke <provider> <account>` | 外部アカウントの失効 |
 | `config-put <kind> <id> <json-file\|-> [expected-version]`、`config-list <kind>` | 設定の全置換と一覧。バージョン 0 は新規作成、現在のバージョン指定は競合検知 |
 | `destination-disable <id>` | 配信先を緊急停止 |
+| `service-register <service> <label> <destination> <publisher>` | 共有接続元から受け付けるサービスと初期配信ルールをまとめて作成 |
 | `service-key <service>`、`service-key-revoke <service>` | API キーの生成・更新・失効。生成値は標準出力に一度だけ出力 |
 | `failures`、`retry <delivery-id>` | 最近の失敗確認と配信の再送 |
 | `action-reconcile <job-id> <sent\|failed>` | 外部サービスで確認済みの操作結果を記録 |

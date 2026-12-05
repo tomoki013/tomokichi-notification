@@ -103,6 +103,21 @@ describe("notification delivery", () => {
     expect(await db.first("SELECT status,attempts FROM deliveries")).toEqual({ status: "sent", attempts: 1 });
   });
 
+  test("accepts only enabled services registered to the binding publisher", async () => {
+    const payload = sample("binding");
+    expect(await notices.acceptFromPublisher("sample", "support-core", payload, now)).toEqual({ status: "ignored" });
+    await db.batch([writeSetting("services", "sample", { label: "Sample", enabled: true, publisher: "support-core" }, 1)]);
+    expect(await notices.acceptFromPublisher("sample", "other-core", payload, now)).toEqual({ status: "ignored" });
+    const result = await notices.acceptFromPublisher("sample", "support-core", payload, now);
+    expect(result.status).toBe("accepted");
+    expect(await notices.acceptFromPublisher("sample", "support-core", payload, now)).toEqual(result);
+    expect(await notices.acceptFromPublisher("sample", "support-core", { ...payload, title: "Changed" }, now))
+      .toEqual({ status: "conflict" });
+    expect(queued).toHaveLength(1);
+    await db.batch([writeSetting("services", "sample", { label: "Sample", enabled: false, publisher: "support-core" }, 2)]);
+    expect(await notices.acceptFromPublisher("sample", "support-core", payload, now)).toEqual({ status: "ignored" });
+  });
+
   test("recovers lost queue wakeups, defers snoozed work and cancels a changed address", async () => {
     const offline = new Notifications(db, async () => { throw new Error("unavailable"); });
     await offline.accept("sample", key, sample("one"), now);
@@ -236,7 +251,7 @@ describe("management and sessions", () => {
     expect(transport).toHaveBeenCalledOnce();
     const [, request] = transport.mock.calls[0];
     expect(new Headers(request?.headers).get("idempotency-key")).toBe(job.id);
-    expect(request?.redirect).toBe("error");
+    expect(request?.redirect).toBe("manual");
     expect(await db.first("SELECT reference,status FROM action_jobs")).toEqual({ reference: null, status: "sent" });
     expect(JSON.stringify(await db.all("SELECT * FROM audit"))).not.toContain("REFERENCE-5");
   });
@@ -278,6 +293,16 @@ describe("Telegram adapters", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  test("never follows a redirect from Telegram", async () => {
+    const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json(
+      { ok: true }, { status: 302, headers: { location: "https://other.example.test" } }
+    ));
+    expect(await new TelegramProvider(token, transport).send("10", "body"))
+      .toEqual({ status: "uncertain", code: "telegram_delivery_unknown" });
+    expect(transport).toHaveBeenCalledOnce();
+    expect(transport.mock.calls[0][1]?.redirect).toBe("manual");
   });
 
   test("maps commands, private identity and reply tokens without exposing API errors", async () => {

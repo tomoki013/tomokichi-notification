@@ -20,9 +20,13 @@ export async function telegramCall(token: string, method: string, data: object, 
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(data),
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(5_000)
     });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      return null;
+    }
     const parsed = apiResponse.safeParse(await readJson(response, 65_536));
     if (!parsed.success) return null;
     return parsed.data;

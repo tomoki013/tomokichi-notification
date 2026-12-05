@@ -19,6 +19,7 @@ const help = `Usage: pnpm admin [--remote] [--config path] [--persist-to path] <
   config-put <kind> <id> <json-file|-> [expected-version]
   config-list <kind>
   destination-disable <id>
+  service-register <service> <label> <destination> <publisher>
   service-key <service>
   service-key-revoke <service>
   failures
@@ -201,6 +202,21 @@ async function main() {
       const item = id(args[0]);
       write([query(`UPDATE settings SET value=json_set(value,'$.enabled',json('false')),version=version+1
         WHERE kind='providers' AND id=? AND json_extract(value,'$.enabled')=1`, item)], "destination_disable", item, releaseDeferredDeliveries("providers", item, Date.now()));
+      break;
+    }
+    case "service-register": {
+      need(4);
+      const service = id(args[0]);
+      const destination = id(args[2]);
+      const publisher = id(args[3]);
+      const registration = parseSetting("services", { label: args[1], publisher });
+      const route = parseSetting("routing", { label: registration.label, service, event: "*", destination });
+      write([query(`INSERT INTO settings(kind,id,value)
+        SELECT 'services',?,? FROM settings WHERE kind='providers' AND id=? AND json_extract(value,'$.enabled')=1
+        UNION ALL
+        SELECT 'routing',?,? FROM settings WHERE kind='providers' AND id=? AND json_extract(value,'$.enabled')=1`,
+      service, JSON.stringify(registration), destination, service, JSON.stringify(route), destination)],
+      "service_register", service);
       break;
     }
     case "service-key": {

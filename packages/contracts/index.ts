@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const identifier = z.string().regex(/^[a-z][a-z0-9._-]{0,39}$/);
+export const identifier = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
 export const role = z.enum(["viewer", "operator", "admin", "owner"]);
 export type Role = z.infer<typeof role>;
 export const ranks: Record<Role, number> = { viewer: 0, operator: 1, admin: 2, owner: 3 };
@@ -35,7 +35,7 @@ export const settings = {
       return !/\{\{|\}\}/.test(text.replace(/\{\{(?:title|body|kind|service)\}\}/g, ""));
     }), enabled
   }),
-  services: z.strictObject({ label, enabled }),
+  services: z.strictObject({ label, enabled, publisher: identifier.optional() }),
   actions: z.discriminatedUnion("mode", [
     z.strictObject({ mode: z.literal("link"), label, service: identifier, enabled }),
     z.strictObject({

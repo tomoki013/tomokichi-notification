@@ -1,0 +1,44 @@
+# 連携と拡張
+
+## イベントと SDK
+
+`POST /v1/events/:service` または `POST /v1/webhooks/:service` に JSON を送り、サービス用キーを `Authorization: Bearer …` で渡します。外部製品独自の署名・ペイロードは連携サービス側で検証・変換します。
+
+```ts
+import { NotificationClient } from "./packages/sdk/index.ts";
+
+await new NotificationClient(workerOrigin, "sample", process.env.NOTIFICATION_KEY!).publish({
+  id: "incident-123",
+  kind: "incident",
+  title: "障害通知",
+  body: "サービスの状態を確認してください。",
+  requiresAction: true
+});
+```
+
+イベント種別は連携側で決め、`kind` として送ります。ルールのイベント名を一致させて配信先を設定します。`id` はサービスごとに一意で、再送時に同じ内容と ID を使います。正常受付は `202` と通知 ID、同じ ID と異なる内容は `409`。同じ認証キーで別サービスへ送信することはできません。受付処理と配信処理は非同期です。通知のタイトル・本文はチャットで読める情報に加工してから渡します。
+
+## Provider と Interaction Adapter
+
+配信先を拡張するには `packages/contracts/index.ts` の `Provider` を実装して Worker の Provider マップに登録します。名前、宛先の検証、接続確認、エラー分類を定義します。配信が独自の冪等キーを受け付ける場合は `send` の第 3 引数を利用してください。Mock は `inbox` のような宛先を成功として扱い、`fail` は失敗を再現します。
+
+管理操作を拡張するには `packages/interactions/index.ts` の `InteractionAdapter` を実装し、アプリ側で署名を検証してから `Management.handle` に渡します。外部ユーザー ID、会話 ID、個人会話の判定、プラットフォーム更新 ID を正規化します。更新 ID で重複を抑止し、`renderView` で対応可能なボタン、リンク、入力方式へ変換します。ボタンのない Adapter は `/select` と `/input` をテキストに変換できます。Discord 実装を追加するときは Discord 側の署名、応答期限、Component の制約を Adapter 内で扱います。
+
+## 独自業務操作
+
+サービス自身が管理 API を提供します。Worker の `ACTION_CONNECTIONS` にサービス単位の HTTPS エンドポイント、専用キー、許可した操作ごとの最低権限、必要に応じて既存の管理画面 URL を JSON で登録します。
+
+```json
+{
+  "sample": {
+    "endpoint": "https://api.example.test/operations",
+    "token": "<random-service-specific-key>",
+    "operations": { "check": "operator" },
+    "adminUrl": "https://admin.example.test/reviews"
+  }
+}
+```
+
+`/actions` で `check {"label":"確認","mode":"api","service":"sample","operation":"check","referenceRequired":true}` のように定義します。実行時には `operation`、入力された `reference`（省略可能の場合は null）、内部の `operator` を JSON で送ります。サービス側で Bearer 認証、操作の許可、対象 ID の型と権限を検証し、`Idempotency-Key` 単位で結果を記録します。5xx・408・429・通信失敗の再試行には同じキーが使用されます。Worker は外部レスポンスの本文を取り込みません。
+
+重要な操作は `mode: "link"` の定義を作り、既存の管理画面で本人認証と審査を行います。

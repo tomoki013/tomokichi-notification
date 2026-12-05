@@ -1,0 +1,15 @@
+node_modules/
+.wrangler/
+.worker-build/
+worker-configuration.d.ts
+.env*
+!.env.example
+.dev.vars*
+wrangler.local.jsonc
+wrangler.*.local.jsonc
+*.sqlite*
+*.pem
+*.log
+coverage/
+
+.pnpm-store/

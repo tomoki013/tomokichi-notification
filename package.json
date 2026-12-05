@@ -1,0 +1,28 @@
+{
+  "name": "tomokichi-notifications",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "admin": "node packages/cli/index.ts",
+    "dev": "wrangler dev",
+    "types": "wrangler types worker-configuration.d.ts",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "hono": "4.13.23",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261201.1",
+    "@types/node": "26.4.0",
+    "miniflare": "5.20261201.0-beta",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12",
+    "wrangler": "4.171.0"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "notification-hub",
+  "main": "apps/worker/src/index.ts",
+  "compatibility_date": "2026-12-05",
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    // Telegram Bot API puts its credential in the URL path.
+    "traces": { "enabled": false }
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "notification-hub",
+    "database_id": "00000000-0000-4000-8000-000000000000",
+    "migrations_dir": "migrations"
+  }],
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "notification-hub-jobs" }],
+    "consumers": [{ "queue": "notification-hub-jobs", "max_batch_size": 10, "max_retries": 3 }]
+  },
+  "triggers": { "crons": ["* * * * *"] }
+}

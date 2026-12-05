@@ -1,0 +1,143 @@
+import { Hono, type Handler } from "hono";
+import { z } from "zod";
+import { connections, identifier, type Job, type Provider } from "../../../packages/contracts/index.ts";
+import { readJson } from "../../../packages/contracts/http.ts";
+import { Database } from "../../../packages/core/db.ts";
+import { secretEquals } from "../../../packages/core/crypto.ts";
+import { Jobs } from "../../../packages/core/jobs.ts";
+import { Notifications } from "../../../packages/core/notifications.ts";
+import { Management } from "../../../packages/management/index.ts";
+import { Views } from "../../../packages/management/views.ts";
+import { MockProvider } from "../../../packages/providers/mock/index.ts";
+import { TelegramInteraction, TelegramProvider, telegramSecret, telegramToken } from "../../../packages/providers/telegram/index.ts";
+
+type Bindings = Env & {
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;
+  ACTION_CONNECTIONS?: string;
+};
+
+const day = 86_400_000;
+const jobSchema = z.strictObject({ kind: z.enum(["delivery", "action"]), id: z.uuid() });
+
+function system(env: Bindings) {
+  const db = new Database(env.DB);
+  const providers = new Map<string, Provider>([["mock", new MockProvider()]]);
+  if (env.TELEGRAM_BOT_TOKEN && telegramToken.test(env.TELEGRAM_BOT_TOKEN)) {
+    providers.set("telegram", new TelegramProvider(env.TELEGRAM_BOT_TOKEN));
+  }
+  let actionConnections: z.output<typeof connections> = {};
+  if (env.ACTION_CONNECTIONS) {
+    try {
+      actionConnections = connections.parse(JSON.parse(env.ACTION_CONNECTIONS));
+    } catch {
+      console.error(JSON.stringify({ event: "action_connections_invalid" }));
+    }
+  }
+  const notifications = new Notifications(db, async jobs => {
+    await env.JOBS.sendBatch(jobs.map(body => ({ body, contentType: "json" })));
+  });
+  return {
+    db, notifications,
+    jobs: new Jobs(db, providers, actionConnections),
+    management: new Management(notifications, new Views(db, providers, actionConnections))
+  };
+}
+
+const app = new Hono<{ Bindings: Bindings }>();
+app.onError((_error, context) => {
+  console.error(JSON.stringify({ event: "http_operation_failed" }));
+  return context.json({ error: "unavailable" }, 503);
+});
+app.get("/health", async context => {
+  await context.env.DB.prepare("SELECT 1 FROM settings LIMIT 1").all();
+  return context.json({ status: "ok" }, 200, { "cache-control": "no-store" });
+});
+const intake: Handler<{ Bindings: Bindings }> = async context => {
+  const service = identifier.safeParse(context.req.param("service"));
+  const bearer = /^Bearer ([A-Za-z0-9_-]{32,200})$/i.exec(context.req.header("authorization") ?? "");
+  if (!service.success || !bearer) return context.json({ error: "unauthorized" }, 401);
+  let payload;
+  try {
+    payload = await readJson(context.req.raw);
+  } catch {
+    return context.json({ error: "invalid_event" }, 400);
+  }
+  const { notifications } = system(context.env);
+  const result = await notifications.accept(service.data, bearer[1], payload);
+  switch (result.status) {
+    case "invalid": return context.json({ error: "invalid_event" }, 400);
+    case "conflict": return context.json({ error: "event_id_conflict" }, 409);
+    case "unauthorized": return context.json({ error: "unauthorized" }, 401);
+    case "routing_limit": return context.json({ error: "routing_limit" }, 422);
+    case "accepted": return context.json({ id: result.id }, 202);
+  }
+};
+app.post("/v1/events/:service", intake);
+app.post("/v1/webhooks/:service", intake);
+app.post("/v1/telegram/webhook", async context => {
+  const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_WEBHOOK_SECRET: secret } = context.env;
+  if (!token || !telegramToken.test(token) || !secret || !telegramSecret.test(secret)) {
+    return context.json({ error: "unavailable" }, 503);
+  }
+  const supplied = context.req.header("x-telegram-bot-api-secret-token");
+  if (!supplied || !await secretEquals(supplied, secret)) return context.json({ error: "unauthorized" }, 401);
+  let raw;
+  try {
+    raw = await readJson(context.req.raw, 65_536);
+  } catch {
+    return context.json({ error: "invalid_update" }, 400);
+  }
+  const adapter = new TelegramInteraction(token);
+  const item = adapter.parse(raw);
+  if (!item) return context.json({ status: "ok" });
+  const { db, management } = system(context.env);
+  const claimed = await db.run(`INSERT INTO interaction_receipts(provider,update_id,created_at)
+    VALUES (?,?,?) ON CONFLICT DO NOTHING`, item.identity.provider, item.receipt, Date.now());
+  if (!claimed) return context.json({ status: "ok" });
+
+  context.executionCtx.waitUntil((async () => {
+    try {
+      await Promise.all([
+        adapter.acknowledge(item.context),
+        ...(item.identity.private ? [adapter.cleanInput(item.context)] : [])
+      ]);
+      const view = await management.handle(item.identity, item.input);
+      await adapter.respond(item.context, view);
+    } catch {
+      console.error(JSON.stringify({ event: "management_update_failed" }));
+      await adapter.respond(item.context, { text: "処理結果を確認できませんでした。/menu から履歴を確認してください。", buttons: [] });
+    }
+  })());
+  return context.json({ status: "ok" });
+});
+
+export default {
+  fetch: app.fetch,
+  async queue(batch: MessageBatch<unknown>, env: Bindings) {
+    const { jobs } = system(env);
+    await Promise.all(batch.messages.map(async message => {
+      const item = jobSchema.safeParse(message.body);
+      if (!item.success) {
+        message.ack();
+        return;
+      }
+      try {
+        await jobs.run(item.data satisfies Job);
+        message.ack();
+      } catch {
+        console.error(JSON.stringify({ event: "queue_job_failed" }));
+        message.retry();
+      }
+    }));
+  },
+  async scheduled(_event: ScheduledController, env: Bindings) {
+    const { db, notifications, jobs } = system(env);
+    const now = Date.now();
+    await notifications.wake(await jobs.due(now));
+    await db.batch([
+      { sql: "DELETE FROM sessions WHERE expires_at<=?", values: [now] },
+      { sql: "DELETE FROM interaction_receipts WHERE created_at<?", values: [now - 7 * day] }
+    ]);
+  }
+} satisfies ExportedHandler<Bindings>;

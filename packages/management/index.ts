@@ -178,7 +178,8 @@ export class Management {
     let job: Job | undefined;
     switch (change.type) {
       case "setting": {
-        const value = parseSetting(change.kind, change.value);
+        let value = parseSetting(change.kind, change.value);
+        if (change.snoozeFor && "snoozeUntil" in value) value = { ...value, snoozeUntil: now + change.snoozeFor };
         writes = [writeSetting(change.kind, change.id, value, change.version, guard)];
         break;
       }

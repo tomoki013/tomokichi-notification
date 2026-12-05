@@ -201,14 +201,15 @@ export class Views {
         if (!admin) return detail("この操作に必要な権限がありません。", menu);
         const entry = await this.db.config("settings", "global");
         const value = entry?.value ?? { enabled: true, snoozeUntil: 0 };
-        const change = (enabled: boolean, snoozeUntil: number) => ({
-          type: "setting", kind: "settings", id: "global", version: entry?.version ?? 0, value: { enabled, snoozeUntil }
+        const change = (enabled: boolean, snoozeFor?: number) => ({
+          type: "setting", kind: "settings", id: "global", version: entry?.version ?? 0,
+          value: { enabled, snoozeUntil: 0 }, snoozeFor
         } as const);
         return detail(`配信 ${value.enabled ? "有効" : "停止中"}\nスヌーズ ${value.snoozeUntil > now ? stamp(value.snoozeUntil) : "なし"}`,
           menu, [
-            prepare("配信を再開", change(true, 0)),
-            prepare("1 時間スヌーズ", change(true, now + 3_600_000)),
-            prepare("配信を停止", change(false, 0))
+            prepare("配信を再開", change(true)),
+            prepare("1 時間スヌーズ", change(true, 3_600_000)),
+            prepare("配信を停止", change(false))
           ], "admin");
       }
     }
@@ -247,10 +248,10 @@ export class Views {
     }
     if ("provider" in value) {
       lines.push(`Provider  ${value.provider}`, `スヌーズ  ${value.snoozeUntil > now ? stamp(value.snoozeUntil) : "なし"}`);
-      const snooze = (snoozeUntil: number) => ({
-        type: "setting", kind, id, version: entry.version, value: { ...value, snoozeUntil }
+      const snooze = (snoozeFor?: number) => ({
+        type: "setting", kind, id, version: entry.version, value: { ...value, snoozeUntil: 0 }, snoozeFor
       } as const);
-      buttons.push(prepare("1 時間スヌーズ", snooze(now + 3_600_000)), prepare("スヌーズ解除", snooze(0)));
+      buttons.push(prepare("1 時間スヌーズ", snooze(3_600_000)), prepare("スヌーズ解除", snooze()));
     }
     if ("text" in value) lines.push(value.text);
     if ("mode" in value) {

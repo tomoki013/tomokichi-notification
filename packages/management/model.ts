@@ -16,7 +16,7 @@ export type Screen =
   | { screen: "notification" | "delivery" | "operator" | "actionJob"; id: string; origin?: Command | "actionHistory" };
 
 export type Mutation =
-  | { type: "setting"; kind: ConfigKind; id: string; version: number; value: unknown }
+  | { type: "setting"; kind: ConfigKind; id: string; version: number; value: unknown; snoozeFor?: number }
   | { type: "notification"; id: string; operation: "acknowledge" | "resolve" }
   | { type: "retry"; id: string }
   | { type: "test"; id: string; version: number }

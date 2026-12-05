@@ -119,8 +119,9 @@ describe("notification delivery", () => {
   test("releases a deferred delivery when an operator ends a snooze", async () => {
     await notices.accept("sample", key, sample("one"), now);
     const snooze = await click(await cmd("settings"), "1 時間スヌーズ");
-    await click(snooze, "確定");
-    await jobs.run(queued[0], now);
+    await click(snooze, "確定", owner, now + 5_000);
+    expect((await db.config("settings", "global"))?.value.snoozeUntil).toBe(now + 5_000 + 3_600_000);
+    await jobs.run(queued[0], now + 5_000);
     expect(await jobs.due(now)).toEqual([]);
     const resume = await click(await cmd("settings"), "配信を再開");
     expect((await click(resume, "確定")).text).toContain("確定");
@@ -211,10 +212,16 @@ describe("management and sessions", () => {
       writeSetting("actions", "privileged", {
         mode: "api", label: "Privileged", service: "sample", operation: "privileged",
         enabled: true, minimumRole: "operator", referenceRequired: false
+      }, 0),
+      writeSetting("actions", "unregistered", {
+        mode: "api", label: "Unregistered", service: "sample", operation: "constructor",
+        enabled: true, minimumRole: "operator", referenceRequired: false
       }, 0)
     ]);
     const restricted = await click(await cmd("actions", agent), "Privileged", agent);
     expect(buttonLabels(restricted)).not.toContain("業務操作を実行");
+    const unregistered = await click(await cmd("actions", agent), "Unregistered", agent);
+    expect(buttonLabels(unregistered)).not.toContain("業務操作を実行");
     const action = await click(await cmd("actions", agent), "Check", agent);
     const form = await click(action, "業務操作を開始", agent);
     const confirm = await reply(form, "REFERENCE-5", agent);

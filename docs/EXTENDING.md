@@ -71,7 +71,7 @@ pnpm admin --remote --config wrangler.local.jsonc \
 
 ## 共有 D1 を使う構成
 
-公開 Worker は `wrangler.gateway.jsonc` を基に構成します。内部の D1 保有 Worker にだけ `tomokichi-notifications/runtime` を組み込みます。通知の受付、Telegram Webhook、Queue 処理と Cron の実行だけを内部 Worker の専用 EntryPoint に委任します。Queue のプロデューサーと Telegram の Secrets は内部 Worker、Queue のコンシューマーは公開 Worker に設定します。
+公開 Worker は `wrangler.gateway.jsonc` を基に構成します。内部の D1 保有 Worker にだけ `tomokichi-notifications/runtime` を組み込みます。通知の受付、Telegram Webhook、Queue 処理と Cron の実行だけを内部 Worker の専用 EntryPoint に委任します。Queue のプロデューサーと Telegram の Secrets は内部 Worker、Queue のコンシューマーは公開 Worker に設定します。通知の回収と再試行は、内部 Worker の既存 Cron から `maintainNotifications` を呼び出します。
 
 共有 D1 の新規導入には `shared-migrations` を使い、`migrations_table` を `notification_hub_migrations` に設定します。その D1 に接続する管理 CLI にも同じ設定を使います。単独の通知 Worker とその既存 DB は `migrations` を使います。移行は通知テーブルの既存データを保持して `notification_hub_*` に移します。
 

@@ -28,7 +28,7 @@ export class NotificationClient {
 
   async publish(input: NotificationEvent, signal?: AbortSignal): Promise<{ id: string }> {
     const response = await this.transport(this.endpoint, {
-      method: "POST", redirect: "error", signal: signal ?? AbortSignal.timeout(10_000),
+      method: "POST", redirect: "manual", signal: signal ?? AbortSignal.timeout(10_000),
       headers: { authorization: `Bearer ${this.key}`, "content-type": "application/json" },
       body: JSON.stringify(event.parse(input))
     });

@@ -29,7 +29,7 @@ Queue が処理を終えると `inbox` の状態が `sent` になります。同
 - [セルフホスト・Telegram Bot のセットアップ](docs/SELF_HOSTING.md)
 - [Bot の管理コマンドと設定例](docs/MANAGEMENT.md)
 - [CLI リファレンスと障害復旧](docs/OPERATIONS.md)
-- [SDK・イベント・Provider・Interaction Adapter・業務操作の拡張](docs/EXTENDING.md)
+- [共有受付との連携、SDK・イベント・Provider・Adapter の拡張](docs/EXTENDING.md)
 - [設計](ARCHITECTURE.md)、[コントリビューション](CONTRIBUTING.md)、[セキュリティと脆弱性報告](SECURITY.md)
 
 ライセンスは [MIT](LICENSE) です。

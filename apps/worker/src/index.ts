@@ -20,6 +20,12 @@ type Bindings = Env & {
 const day = 86_400_000;
 const jobSchema = z.strictObject({ kind: z.enum(["delivery", "action"]), id: z.uuid() });
 
+export function createNotifications(env: Pick<Env, "DB" | "JOBS">, db = new Database(env.DB)) {
+  return new Notifications(db, async jobs => {
+    await env.JOBS.sendBatch(jobs.map(body => ({ body, contentType: "json" })));
+  });
+}
+
 function system(env: Bindings) {
   const db = new Database(env.DB);
   const providers = new Map<string, Provider>([["mock", new MockProvider()]]);
@@ -34,9 +40,7 @@ function system(env: Bindings) {
       console.error(JSON.stringify({ event: "action_connections_invalid" }));
     }
   }
-  const notifications = new Notifications(db, async jobs => {
-    await env.JOBS.sendBatch(jobs.map(body => ({ body, contentType: "json" })));
-  });
+  const notifications = createNotifications(env, db);
   return {
     db, notifications,
     jobs: new Jobs(db, providers, actionConnections),

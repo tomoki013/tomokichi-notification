@@ -1,7 +1,7 @@
 import { event, parseSetting, type Job } from "../contracts/index.ts";
 import { digest, secretEquals } from "./crypto.ts";
 import { Database } from "./db.ts";
-import { query } from "./sql.ts";
+import { query, type Query } from "./sql.ts";
 
 const MAX_DESTINATIONS = 25;
 export const defaultTemplate = "{{title}}\n{{body}}";
@@ -27,13 +27,31 @@ export class Notifications {
       JOIN settings s ON s.kind='services' AND s.id=k.service
       WHERE k.service=? AND json_extract(s.value,'$.enabled')=1`, service);
     if (!stored || !await secretEquals(await digest(key), stored.digest)) return { status: "unauthorized" } as const;
+    const grant = query(`EXISTS (
+      SELECT 1 FROM service_keys k JOIN settings s ON s.kind='services' AND s.id=k.service
+      WHERE k.service=? AND k.digest=? AND json_extract(s.value,'$.enabled')=1
+    )`, service, stored.digest);
+    return this.acceptAuthorized(service, input, grant, now);
+  }
 
+  async acceptFromPublisher(service: string, publisher: string, input: unknown, now = Date.now()) {
+    const grant = query(`EXISTS (
+      SELECT 1 FROM settings WHERE kind='services' AND id=?
+      AND json_extract(value,'$.enabled')=1 AND json_extract(value,'$.publisher')=?
+    )`, service, publisher);
+    if (!await this.db.first(`SELECT 1 WHERE ${grant.sql}`, ...grant.values)) return { status: "ignored" } as const;
+    const result = await this.acceptAuthorized(service, input, grant, now);
+    return result.status === "unauthorized" ? { status: "ignored" } as const : result;
+  }
+
+  private async acceptAuthorized(service: string, input: unknown, grant: Query, now: number) {
     const parsed = event.safeParse(input);
     if (!parsed.success) return { status: "invalid" } as const;
     const item = parsed.data;
     const fingerprint = await digest(JSON.stringify(item));
     const previous = () => this.db.first<{ id: string; fingerprint: string }>(
-      "SELECT id,fingerprint FROM notifications WHERE service=? AND event_id=?", service, item.id);
+      `SELECT id,fingerprint FROM notifications WHERE service=? AND event_id=? AND ${grant.sql}`,
+      service, item.id, ...grant.values);
     const existing = await previous();
     if (existing) return existing.fingerprint === fingerprint
       ? { status: "accepted", id: existing.id } as const
@@ -67,12 +85,9 @@ export class Notifications {
     const jobs: Job[] = [];
     const statements = [query(`INSERT INTO notifications
       (id,service,event_id,fingerprint,kind,title,body,requires_action,created_at)
-      SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS (
-        SELECT 1 FROM service_keys k JOIN settings s ON s.kind='services' AND s.id=k.service
-        WHERE k.service=? AND k.digest=? AND json_extract(s.value,'$.enabled')=1
-      ) ON CONFLICT(service,event_id) DO NOTHING`,
+      SELECT ?,?,?,?,?,?,?,?,? WHERE ${grant.sql} ON CONFLICT(service,event_id) DO NOTHING`,
     id, service, item.id, fingerprint, item.kind, item.title, item.body, Number(item.requiresAction), now,
-    service, stored.digest)];
+    ...grant.values)];
     for (const route of routes) {
       const target = parseSetting("providers", JSON.parse(route.target));
       const template = route.template ? parseSetting("templates", JSON.parse(route.template)).text : defaultTemplate;

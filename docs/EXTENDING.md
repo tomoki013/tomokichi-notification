@@ -42,3 +42,29 @@ await new NotificationClient(workerOrigin, "sample", process.env.NOTIFICATION_KE
 `/actions` で `check {"label":"確認","mode":"api","service":"sample","operation":"check","referenceRequired":true}` のように定義します。実行時には `operation`、入力された `reference`（省略可能の場合は null）、内部の `operator` を JSON で送ります。サービス側で Bearer 認証、操作の許可、対象 ID の型と権限を検証し、`Idempotency-Key` 単位で結果を記録します。5xx・408・429・通信失敗の再試行には同じキーが使用されます。Worker は外部レスポンスの本文を取り込みません。
 
 重要な操作は `mode: "link"` の定義を作り、既存の管理画面で本人認証と審査を行います。
+
+## 共有の受付サービスをつなぐ
+
+同じ Cloudflare アカウントの共有バックエンドでイベントを生成できる場合は、通知 Worker の `EventPublisher` に Service Binding を一度設定します。例では接続元 ID を `support-core` とします。
+
+```jsonc
+{
+  "services": [{
+    "binding": "NOTIFICATION_HUB",
+    "service": "notification-hub",
+    "entrypoint": "EventPublisher",
+    "props": { "publisher": "support-core" }
+  }]
+}
+```
+
+共有バックエンドは `env.NOTIFICATION_HUB.publish(projectSlug, event)` を呼びます。イベント形式と冪等性は HTTP API と共通です。信頼する接続元は Worker の管理者が設定し、受け付けるサービスと配信先は通知基盤で登録します。以下は既存配信先 `ops` へ、接続元 `support-core` の `sample-project` のイベントを配信する例です。
+
+```sh
+pnpm admin --remote --config wrangler.local.jsonc \
+  service-register sample-project "Sample Project" ops support-core
+```
+
+このコマンドはサービス登録とルール作成を同時に行います。追加するサービスが同じ受付を使っている場合、アプリ側のコードやシークレットの追加は不要です。新しい種類のイベントを送る場合は共有バックエンドにイベントの生成処理を追加します。
+
+共有問い合わせ基盤からは `contact.received` と `report.received` が届きます。通知は受付番号と既存の管理画面へのリンクを使います。接続元とスラッグの組み合わせが未登録または無効なら `ignored` が返り、通知基盤には保存されません。登録の有効化は以降に発生するイベントに適用されます。公開 HTTP API の連携にはこれまで通りサービス用キーを使います。

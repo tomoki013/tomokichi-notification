@@ -254,6 +254,7 @@ export class Views {
       buttons.push(prepare("1 時間スヌーズ", snooze(3_600_000)), prepare("スヌーズ解除", snooze()));
     }
     if ("text" in value) lines.push(value.text);
+    if ("publisher" in value && value.publisher) lines.push(`連携元  ${value.publisher}`);
     if ("mode" in value) {
       const service = await this.db.config("services", value.service);
       const connection = this.connections[value.service];
@@ -283,8 +284,10 @@ export class Views {
     const back: Screen = id ? { screen: "config", kind, id } : { screen: kind };
     const entry = id ? await this.db.config(kind, id) : null;
     if (id && !entry) return detail("設定が見つかりません。", back, [], "admin");
+    const clearableField = kind === "routing" ? "template" : kind === "services" ? "publisher" : null;
     const instruction = id
-      ? "変更する項目だけを JSON で返信してください。任意のテンプレート割当は template を null にして解除できます。"
+      ? "変更する項目だけを JSON で返信してください。" +
+        (clearableField ? ` ${clearableField} を null にすると設定を解除できます。` : "")
       : "設定 ID、空白、JSON の順に返信してください。";
     const example = id ? '{"label":"新しい表示名"}' : `example ${editExamples[kind]}`;
     return {

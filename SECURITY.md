@@ -4,6 +4,8 @@
 
 API キーや Bot Token は運用環境で発行する。Bot Token、Webhook 認証情報、業務操作用の送信キーは Workers Secrets に置く。イベント受付キーは照合用ハッシュを D1 に保存する。強いランダム値を使い、実データ・設定や CLI 出力は公開リポジトリに含めない。通知イベントには配信用に加工済みの情報だけを含める。監査ログに認証情報、イベント本文、対話の入力本文を記録しない。
 
+共有バックエンドには Cloudflare の Service Binding で接続元 ID を付与する。通知 Worker はデプロイ設定の ID とサービス登録を照合する。共有接続を編集できる Cloudflare の権限は、信頼するバックエンドの管理者に付与する。
+
 Telegram Bot API の URL には Token が入るため、送信先 URL を記録する Workers の自動トレースを無効にしている。定型の構造化エラーだけを記録する。 [Workers のトレース属性](https://developers.cloudflare.com/workers/observability/traces/spans-and-attributes/)
 
 業務操作の URL と接続情報はインフラ管理者が管理する。接続先は専用の認証と冪等性を実装し、サービス側でも操作内容と権限方針を検証する。D1 および Cloudflare の管理権限には最小権限と多要素認証を適用する。

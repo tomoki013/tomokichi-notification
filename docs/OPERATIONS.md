@@ -1,6 +1,6 @@
 # CLI と障害復旧
 
-`pnpm admin --help` で引数を確認できます。対象は既定でローカル D1 です。セルフホスト先を保守するときは、対象リソースを確認して `pnpm admin --remote --config wrangler.local.jsonc <command>` を使います。Telegram の接続コマンドは D1 を使わず、環境変数から Token を読みます。
+`pnpm admin --help` で引数を確認できます。対象は既定でローカル D1 です。セルフホスト先を保守するときは、対象リソースを確認して `NOTIFICATION_D1_ID` に対象 D1 の ID を設定して `pnpm admin --remote <command>` を使います（共有 D1 は `--shared` を付ける）。Telegram の接続コマンドは D1 を使わず、環境変数から Token を読みます。
 
 | コマンド | 用途 |
 | --- | --- |
@@ -26,7 +26,7 @@ Queue に渡せなかった作業は Cron が D1 から回収します。期限�
 
 ## Token、外部アカウント、データの保守
 
-Token の失効時は BotFather で再発行し、`wrangler secret put TELEGRAM_BOT_TOKEN --config wrangler.local.jsonc` で入れ替えます。Webhook シークレットも更新した場合は `TELEGRAM_WEBHOOK_SECRET` を入れ替え、新しい値で `telegram-setup` と `telegram-check` を行います。移行時に最終 Owner の連携を外すには、先に新 Owner のアカウントを連携します。
+Token の失効時は BotFather で再発行し、`pnpm exec cf workers secrets update TELEGRAM_BOT_TOKEN --worker "$NOTIFICATION_WORKER_NAME" --type secret_text` で入れ替えます。Webhook シークレットも更新した場合は `TELEGRAM_WEBHOOK_SECRET` を入れ替え、新しい値で `telegram-setup` と `telegram-check` を行います。移行時に最終 Owner の連携を外すには、先に新 Owner のアカウントを連携します。
 
 対話の保留入力は新しい画面への遷移や取消で消去され、放置されたセッションは期限後に Cron が削除します。通知・監査・バックアップの保持期間は利用環境のデータ保護要件に合わせて管理してください。Cloudflare で D1 を復旧するときは、Queue と Worker バージョンを含めた復旧点を確認します。
 

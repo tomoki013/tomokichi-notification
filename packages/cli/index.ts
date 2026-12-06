@@ -3,13 +3,14 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { localDatabaseId } from "../../cloudflare.config.ts";
 import { configKind, identifier, parseSetting, role } from "../contracts/index.ts";
 import { digest } from "../core/crypto.ts";
 import { audit, inlineSql, query, releaseDeferredDeliveries, retryDelivery, writeSetting, type Query } from "../core/sql.ts";
 import { commands } from "../management/model.ts";
 import { telegramCall, telegramSecret, telegramToken } from "../providers/telegram/index.ts";
 
-const help = `Usage: pnpm admin [--remote] [--config path] [--persist-to path] <command>
+const help = `Usage: pnpm admin [--remote] [--shared] [--persist-to path] <command>
 
   migrate
   bootstrap <operator> <provider> <account>
@@ -30,40 +31,58 @@ const help = `Usage: pnpm admin [--remote] [--config path] [--persist-to path] <
   telegram-setup <public-worker-origin>
   telegram-check
 
-D1 commands use local storage by default. Config writes accept JSON from a file or standard input.
+D1 commands use local storage by default. --remote targets the D1 database whose ID is in
+NOTIFICATION_D1_ID (the same variable cloudflare.config.ts deploys with). --shared uses
+shared-migrations and the notification_hub_migrations table for a D1 shared with other features. Config writes accept JSON from a file or standard input.
 Telegram commands read TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET from the environment.
 service-key prints the newly generated key once.`;
 
 const { values: options, positionals: [command, ...args] } = parseArgs({
   allowPositionals: true,
   options: {
-    remote: { type: "boolean" }, config: { type: "string" },
+    remote: { type: "boolean" }, shared: { type: "boolean" },
     "persist-to": { type: "string" }, help: { type: "boolean" }
   }
 });
 const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+function databaseId() {
+  const id = process.env.NOTIFICATION_D1_ID;
+  if (!options.remote) return id ?? localDatabaseId;
+  if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    throw new Error("Set NOTIFICATION_D1_ID to the target D1 database ID for --remote.");
+  }
+  return id;
+}
 const target = [
-  ...(options.remote ? ["--remote"] : ["--local"]),
-  ...(options.config ? ["--config", options.config] : []),
+  ...(options.remote ? [] : ["--local"]),
   ...(options["persist-to"] ? ["--persist-to", options["persist-to"]] : [])
 ];
+const migrations = options.shared
+  ? ["--dir", "shared-migrations", "--table", "notification_hub_migrations"]
+  : ["--dir", "migrations"];
+const cfEnv = { ...process.env, CF_QUIET: "1" };
 const safeAccount = z.string().regex(/^[A-Za-z0-9._:-]{1,100}$/);
 const actor = "cli";
 
-function wrangler(argv: string[]) {
+function cf(argv: string[]) {
   try {
-    return execFileSync(pnpm, ["exec", "wrangler", ...argv], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]
+    return execFileSync(pnpm, ["exec", "cf", ...argv], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: cfEnv
     });
   } catch {
     throw new Error("D1 command failed. Check the selected environment, migration and Cloudflare credentials.");
   }
 }
 
+// One D1 batch (a single transaction); each statement gets its own result.
 function execute(statements: Query[]) {
-  const raw = wrangler(["d1", "execute", "DB", ...target, "--json", "--command", statements.map(inlineSql).join(";\n")]);
-  const result = JSON.parse(raw) as { results: Record<string, unknown>[]; success: boolean }[];
-  return result;
+  const batch = JSON.stringify(statements.map(statement => ({ sql: inlineSql(statement) })));
+  const raw = cf(["d1", "raw", databaseId(), ...target, "--batch", batch]);
+  const result = JSON.parse(raw) as { results: { columns: string[]; rows: unknown[][] }; success: boolean }[];
+  return result.map(({ results: { columns, rows }, success }) => ({
+    success,
+    results: rows.map(row => Object.fromEntries(columns.map((column, i) => [column, row[i]])))
+  }));
 }
 
 function write(statements: Query[], operation: string, item: string, release?: Query | null) {
@@ -117,7 +136,8 @@ async function main() {
   switch (command) {
     case "migrate": {
       need(0);
-      const result = spawnSync(pnpm, ["exec", "wrangler", "d1", "migrations", "apply", "DB", ...target], { stdio: "inherit" });
+      const result = spawnSync(pnpm, ["exec", "cf", "d1", "migrations", "apply", databaseId(), ...migrations, ...target],
+        { stdio: "inherit", env: cfEnv });
       if (result.status !== 0) throw new Error("Migration failed.");
       break;
     }

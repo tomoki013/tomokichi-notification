@@ -2,22 +2,30 @@
 
 ## Cloudflare に配置する
 
-1. Node.js 24 と pnpm 11 で `pnpm install --frozen-lockfile` を実行する。Cloudflare の対象アカウントで `pnpm exec wrangler login` を行う。自動処理では対象アカウントとリソースに絞った API トークンを設定する。
-2. `pnpm exec wrangler d1 create notification-hub` と `pnpm exec wrangler queues create notification-hub-jobs` で専用リソースを作成する。リソース名は任意で変更できる。
-3. `cp wrangler.jsonc wrangler.local.jsonc` で運用構成を作る。D1 の `database_id` と `database_name`、プロデューサーとコンシューマー両方の Queue 名、Worker 名を実環境の値にする。公開 URL は workers.dev またはカスタムドメインを選ぶ。ステージングと本番にはそれぞれ別のファイル、D1、Queue、Bot を使う。
-4. `pnpm admin --remote --config wrangler.local.jsonc migrate` を実行し、`pnpm exec wrangler deploy --config wrangler.local.jsonc` で Worker を配置する。Worker の HTTPS オリジンを控える。
-5. `pnpm admin --remote --config wrangler.local.jsonc status https://your-worker.example.com` で D1 と HTTP を確認する。
+1. Node.js 24 と pnpm 11 で `pnpm install --frozen-lockfile` を実行する。Cloudflare の対象アカウントで `pnpm exec cf auth login` を行う。自動処理では対象アカウントとリソースに絞った API トークンを `CLOUDFLARE_API_TOKEN` に設定する。
+2. `pnpm exec cf d1 create --name notification-hub` と `pnpm exec cf queues create --queue-name notification-hub-jobs` で専用リソースを作成する。リソース名は任意で変更できる。
+3. 運用値を環境変数で渡す（`cloudflare.config.ts` は編集しない）。ステージングと本番にはそれぞれ別の値、D1、Queue、Bot を使う。たとえば `.env.production`（無視対象）に次を書き、以降のコマンドの前に `set -a; . ./.env.production; set +a` で読み込む。公開 URL は workers.dev またはカスタムドメインを選ぶ。
+
+   ```sh
+   NOTIFICATION_WORKER_NAME=notification-hub
+   NOTIFICATION_D1_NAME=notification-hub
+   NOTIFICATION_D1_ID=<cf d1 create が返した ID>
+   NOTIFICATION_QUEUE=notification-hub-jobs
+   ```
+
+4. `pnpm admin --remote migrate` を実行し、`pnpm exec cf deploy` で Worker を配置する。Worker の HTTPS オリジンを控える。
+5. `pnpm admin --remote status https://your-worker.example.com` で D1 と HTTP を確認する。
 
 ## Telegram を接続する
 
 1. Telegram の公式 @BotFather で専用 Bot を作成する。Bot Token と、ランダムな Webhook 用シークレットを手元の安全な環境変数に読み込む。Webhook 用には `node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))'` などで発行できる。
 2. Bot の個人チャットで最初の Owner が `/start` を送る。Webhook 登録前に `pnpm admin telegram-discover` を実行し、本人の Telegram 数値 ID を確認する。複数の候補がある場合は本人を照合してから登録する。既存 Webhook のある Bot では getUpdates は使えない。
-3. 次のコマンドで Owner を登録し、Worker 側に Token と Webhook シークレットを登録する。各 secret put のプロンプトで値を入力する。
+3. 次のコマンドで Owner を登録し、Worker 側に Token と Webhook シークレットを登録する。各 `cf workers secrets update` のプロンプトで値を入力する。
 
    ```sh
-   pnpm admin --remote --config wrangler.local.jsonc bootstrap ops-owner telegram 123456789
-   pnpm exec wrangler secret put TELEGRAM_BOT_TOKEN --config wrangler.local.jsonc
-   pnpm exec wrangler secret put TELEGRAM_WEBHOOK_SECRET --config wrangler.local.jsonc
+   pnpm admin --remote bootstrap ops-owner telegram 123456789
+   pnpm exec cf workers secrets update TELEGRAM_BOT_TOKEN --worker "$NOTIFICATION_WORKER_NAME" --type secret_text
+   pnpm exec cf workers secrets update TELEGRAM_WEBHOOK_SECRET --worker "$NOTIFICATION_WORKER_NAME" --type secret_text
    pnpm admin telegram-setup https://your-worker.example.com
    pnpm admin telegram-check
    ```
@@ -26,7 +34,7 @@
 
    ```sh
    printf '%s\n' '{"label":"運用","provider":"telegram","address":"123456789"}' |
-     pnpm admin --remote --config wrangler.local.jsonc config-put providers ops -
+     pnpm admin --remote config-put providers ops -
    ```
 
 5. Telegram の `/test` で配信先を選び、確定する。`/history` で結果を確認する。グループへ配信する場合は Bot を追加し、用途を確認したうえで数値 Chat ID を登録する。

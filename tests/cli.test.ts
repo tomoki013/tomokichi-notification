@@ -9,7 +9,7 @@ test("recovers settings and manages account links through CLI with the Bot offli
   function admin(args: string[], stdin = "") {
     return new Promise<{ code: number | null; out: string; error: string }>((resolve, reject) => {
       const child = spawn(process.execPath, ["packages/cli/index.ts", "--persist-to", dir, ...args], {
-        env: { ...process.env, WRANGLER_LOG_PATH: join(dir, "wrangler.log") },
+        env: { ...process.env, NOTIFICATION_D1_ID: undefined },
         stdio: ["pipe", "pipe", "pipe"]
       });
       let out = "";

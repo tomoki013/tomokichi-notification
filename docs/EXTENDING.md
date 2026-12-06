@@ -61,7 +61,7 @@ await new NotificationClient(workerOrigin, "sample", process.env.NOTIFICATION_KE
 共有バックエンドは `env.NOTIFICATION_HUB.publish(projectSlug, event)` を呼びます。イベント形式と冪等性は HTTP API と共通です。信頼する接続元は Worker の管理者が設定し、受け付けるサービスと配信先は通知基盤で登録します。以下は既存配信先 `ops` へ、接続元 `support-core` の `sample-project` のイベントを配信する例です。
 
 ```sh
-pnpm admin --remote --config wrangler.local.jsonc \
+pnpm admin --remote \
   service-register sample-project "Sample Project" ops support-core
 ```
 
@@ -71,8 +71,8 @@ pnpm admin --remote --config wrangler.local.jsonc \
 
 ## 共有 D1 を使う構成
 
-公開 Worker は `wrangler.gateway.jsonc` を基に構成します。内部の D1 保有 Worker にだけ `tomokichi-notifications/runtime` を組み込みます。通知の受付、Telegram Webhook、Queue 処理と Cron の実行だけを内部 Worker の専用 EntryPoint に委任します。Queue のプロデューサーと Telegram の Secrets は内部 Worker、Queue のコンシューマーは公開 Worker に設定します。通知の回収と再試行は、内部 Worker の既存 Cron から `maintainNotifications` を呼び出します。
+公開 Worker は `cloudflare.config.ts` の gateway モード（`cf deploy --mode gateway`、内部 Worker 名は `NOTIFICATION_CORE_SERVICE`）を基に構成します。内部の D1 保有 Worker にだけ `tomokichi-notifications/runtime` を組み込みます。通知の受付、Telegram Webhook、Queue 処理と Cron の実行だけを内部 Worker の専用 EntryPoint に委任します。Queue のプロデューサーと Telegram の Secrets は内部 Worker、Queue のコンシューマーは公開 Worker に設定します。通知の回収と再試行は、内部 Worker の既存 Cron から `maintainNotifications` を呼び出します。
 
-共有 D1 の新規導入には `shared-migrations` を使い、`migrations_table` を `notification_hub_migrations` に設定します。その D1 に接続する管理 CLI にも同じ設定を使います。単独の通知 Worker とその既存 DB は `migrations` を使います。移行は通知テーブルの既存データを保持して `notification_hub_*` に移します。
+共有 D1 の新規導入には `shared-migrations` を使い、移行記録テーブルを `notification_hub_migrations` にします。管理 CLI では `pnpm admin --remote --shared <command>` がこの設定です。単独の通知 Worker とその既存 DB は `migrations` を使います。移行は通知テーブルの既存データを保持して `notification_hub_*` に移します。
 
 共有 D1 のバックアップと復元は他の機能のテーブルを含めて実施します。既存の問い合わせデータを持つ D1 に広い SQL 実行権を公開 Worker から付与する必要はありません。

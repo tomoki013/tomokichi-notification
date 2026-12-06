@@ -12,8 +12,8 @@
   },
   "scripts": {
     "admin": "node packages/cli/index.ts",
-    "dev": "wrangler dev",
-    "types": "wrangler types worker-configuration.d.ts",
+    "dev": "cf dev",
+    "types": "cf workers types",
     "check": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -24,6 +24,7 @@
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261201.1",
     "@types/node": "26.4.0",
+    "cf": "1.0.0-rc.7",
     "miniflare": "5.20261201.0-beta",
     "typescript": "6.0.3",
     "vitest": "4.1.12",

@@ -16,7 +16,7 @@ pnpm dev
 
 ```sh
 node --env-file=.env.sample.local examples/publish.ts example-1
-pnpm exec wrangler d1 execute DB --local --command \
+pnpm exec cf d1 raw 00000000-0000-4000-8000-000000000000 --local --sql \
   "SELECT destination,status,attempts FROM notification_hub_deliveries ORDER BY created_at DESC LIMIT 5"
 ```
 

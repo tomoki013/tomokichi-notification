@@ -57,7 +57,7 @@ export function inlineSql(statement: Query): string {
     if (value === null) return "NULL";
     if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
     if (typeof value !== "string") throw new Error("Invalid SQL parameter");
-    // Hex encoding also preserves quotes, NULs and line breaks in Wrangler SQL files.
+    // Hex encoding also preserves quotes, NULs and line breaks in the SQL sent through the cf CLI.
     const hex = Array.from(new TextEncoder().encode(value), byte => byte.toString(16).padStart(2, "0")).join("");
     return `CAST(X'${hex}' AS TEXT)`;
   });

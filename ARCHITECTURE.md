@@ -9,7 +9,7 @@
 - `management` は画面、操作、入力検証、権限、確認フローを扱う。
 - `interactions` はメッセージアプリに依存しない入力・画面・セッション契約を提供する。
 - Telegram は配信 Provider と Interaction／UI Adapter を実装する。Mock Provider は外部接続なしで同じ配信経路を検証できる。
-- Workers は Hono、D1、Queues、Cron を接続する。CLI は Wrangler の認証で D1 を保守する。SDK はイベント受付を呼び出す。
+- Workers は Hono、D1、Queues、Cron を接続する。CLI は cf CLI の認証で D1 を保守する。SDK はイベント受付を呼び出す。
 
 ## データフローと整合性
 

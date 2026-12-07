@@ -10,6 +10,8 @@ import { Notifications } from "../../../packages/core/notifications.ts";
 import { Management } from "../../../packages/management/index.ts";
 import { Views } from "../../../packages/management/views.ts";
 import { MockProvider } from "../../../packages/providers/mock/index.ts";
+import { DiscordProvider, discordToken } from "../../../packages/providers/discord/index.ts";
+import { handleDiscordInteraction, syncDiscord } from "../../../packages/providers/discord/bot.ts";
 import { TelegramInteraction, TelegramProvider, telegramSecret, telegramToken } from "../../../packages/providers/telegram/index.ts";
 
 export interface NotificationBindings {
@@ -18,6 +20,9 @@ export interface NotificationBindings {
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   ACTION_CONNECTIONS?: string;
+  DISCORD_BOT_TOKEN?: string;
+  /** JSON, see packages/providers/discord/bot.ts. Commands name service bindings of this Worker. */
+  DISCORD_CONFIG?: string;
 };
 
 const day = 86_400_000;
@@ -34,6 +39,9 @@ function system(env: NotificationBindings) {
   const providers = new Map<string, Provider>([["mock", new MockProvider()]]);
   if (env.TELEGRAM_BOT_TOKEN && telegramToken.test(env.TELEGRAM_BOT_TOKEN)) {
     providers.set("telegram", new TelegramProvider(env.TELEGRAM_BOT_TOKEN));
+  }
+  if (env.DISCORD_BOT_TOKEN && discordToken.test(env.DISCORD_BOT_TOKEN)) {
+    providers.set("discord", new DiscordProvider(env.DISCORD_BOT_TOKEN));
   }
   let actionConnections: z.output<typeof connections> = {};
   if (env.ACTION_CONNECTIONS) {
@@ -119,6 +127,9 @@ app.post("/v1/telegram/webhook", async context => {
   return context.json({ status: "ok" });
 });
 
+app.post("/v1/discord/interactions", context =>
+  handleDiscordInteraction(context.req.raw, context.env, new Database(context.env.DB)));
+
 export const notificationFetch = app.fetch;
 
 export async function processNotificationJob(body: unknown, env: NotificationBindings) {
@@ -136,6 +147,7 @@ export async function maintainNotifications(env: NotificationBindings) {
     { sql: "DELETE FROM notification_hub_sessions WHERE expires_at<=?", values: [now] },
     { sql: "DELETE FROM notification_hub_interaction_receipts WHERE created_at<?", values: [now - 7 * day] }
   ]);
+  if (env.DISCORD_CONFIG) await syncDiscord(env, db);
 }
 
 export default {

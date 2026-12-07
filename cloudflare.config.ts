@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { bindings, defineConfig, triggers } from "cf/config";
 
 // Two Workers share this repository:
@@ -9,6 +10,9 @@ import { bindings, defineConfig, triggers } from "cf/config";
 // staging and production stay separate (see docs/SELF_HOSTING.md):
 //   NOTIFICATION_WORKER_NAME, NOTIFICATION_D1_NAME, NOTIFICATION_D1_ID,
 //   NOTIFICATION_QUEUE, NOTIFICATION_CORE_SERVICE (gateway only).
+// The hub's optional Discord Bot (docs/DISCORD.md) takes two more:
+//   NOTIFICATION_DISCORD_CONFIG   path to the JSON for DISCORD_CONFIG
+//   NOTIFICATION_SERVICES         JSON {"BINDING":"worker"} for the Workers its commands reach
 // The admin CLI reads NOTIFICATION_D1_ID too, so it targets the same database.
 const env = process.env;
 export const localDatabaseId = "00000000-0000-4000-8000-000000000000";
@@ -39,6 +43,19 @@ export const gateway = {
   },
 };
 
+function discord() {
+  const path = env.NOTIFICATION_DISCORD_CONFIG;
+  const services = JSON.parse(env.NOTIFICATION_SERVICES ?? "{}") as Record<string, string>;
+  return {
+    ...(path ? { DISCORD_CONFIG: bindings.text(JSON.stringify(JSON.parse(readFileSync(path, "utf8")))) } : {}),
+    ...Object.fromEntries(Object.entries(services).map(([name, worker]) => {
+      if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name) || ["DB", "JOBS"].includes(name)) throw new Error(`Invalid binding ${name}`);
+      const [service, exportName] = worker.split("#");
+      return [name, bindings.worker({ worker: service!, ...(exportName ? { exportName } : {}) })];
+    })),
+  };
+}
+
 export const hub = {
   worker: {
     name: env.NOTIFICATION_WORKER_NAME ?? "notification-hub",
@@ -54,6 +71,7 @@ export const hub = {
         id: env.NOTIFICATION_D1_ID ?? localDatabaseId,
       }),
       JOBS: bindings.queue({ name: queue }),
+      ...discord(),
     },
   },
 };

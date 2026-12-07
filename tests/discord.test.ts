@@ -128,6 +128,12 @@ describe("Discord Bot", () => {
     expect(relayed[0]?.headers.get("x-signature-timestamp")).toBe("1700000000");
     expect(await relayed[0]?.json()).toEqual(command);
 
+    const answered: unknown[] = [];
+    const RPC = { interaction: async (value: unknown) => { answered.push(value); return { type: 5, data: { flags: 64 } }; } };
+    const viaRpc = await handleDiscordInteraction(await signed(command), env({ OPS: RPC }), db);
+    expect(await viaRpc.json()).toEqual({ type: 5, data: { flags: 64 } });
+    expect(answered).toEqual([command]);
+
     const unknown = await handleDiscordInteraction(await signed({ ...command, data: { name: "other" } }), env({ OPS }), db);
     expect(await unknown.json()).toMatchObject({ type: 4, data: { flags: 64 } });
   });

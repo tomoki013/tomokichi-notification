@@ -162,11 +162,23 @@ export async function handleDiscordInteraction(request: Request, env: DiscordBin
   const route = item.guild_id
     ? discord.config.guilds[item.guild_id]?.commands.find(entry => entry.name === item.data?.name)?.route
     : undefined;
-  const target = route ? (env as unknown as Record<string, unknown>)[route] : undefined;
-  if (!target || typeof (target as Fetcher).fetch !== "function") {
+  const target = (route ? (env as unknown as Record<string, unknown>)[route] : undefined) as
+    | (Partial<Fetcher> & { interaction?: (value: unknown) => Promise<unknown> })
+    | undefined;
+  // Preferred: an entrypoint with `interaction(value)`. The owner then trusts the
+  // hub's verification and needs no Discord keys of its own, so the Bot can be
+  // replaced without touching it.
+  if (typeof target?.interaction === "function") {
+    try {
+      return Response.json(await target.interaction(JSON.parse(body)));
+    } catch {
+      return ephemeral("処理できませんでした。");
+    }
+  }
+  if (typeof target?.fetch !== "function") {
     return ephemeral("このコマンドは現在利用できません。");
   }
-  return (target as Fetcher).fetch("https://discord.internal/discord/interactions", {
+  return target.fetch("https://discord.internal/discord/interactions", {
     method: "POST",
     body,
     headers: { "content-type": "application/json", "x-signature-ed25519": signature, "x-signature-timestamp": timestamp },

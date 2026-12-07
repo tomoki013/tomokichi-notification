@@ -8,7 +8,7 @@
 | リッチメッセージ | 許可した Publisher が `DiscordMessages.send(payload, key)` で埋め込み（embed）を送る | `DISCORD_CONFIG.publishers` |
 | スラッシュコマンド | 署名を確かめ、コマンドをそれを持つ Worker へそのまま中継する | `DISCORD_CONFIG.guilds` |
 
-Bot Token はハブの Worker から出ません。コマンドを受ける Worker は、転送された同じ署名を自分の公開鍵で検証し直します。
+Bot Token はハブの Worker から出ません。コマンドを受ける Worker は、エントリポイントに `interaction(value)` を用意すれば、ハブが検証済みの内容をバインディング経由で受け取ります（Discord の鍵は不要で、Bot を作り直しても影響しません）。`interaction` がなければ、署名付きのリクエストをそのまま `fetch` に渡します。
 
 ## 宛先の書き方
 

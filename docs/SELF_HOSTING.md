@@ -2,7 +2,7 @@
 
 ## Cloudflare に配置する
 
-1. Node.js 24 と pnpm 11 で `pnpm install --frozen-lockfile` を実行する。Cloudflare の対象アカウントで `pnpm exec cf auth login` を行う。自動処理では対象アカウントとリソースに絞った API トークンを `CLOUDFLARE_API_TOKEN` に設定する。
+1. `mise install` で Node.js と pnpm を揃え、`pnpm install --frozen-lockfile` を実行する。Cloudflare の対象アカウントで `pnpm exec cf auth login` を行う。自動処理では対象アカウントとリソースに絞った API トークンを `CLOUDFLARE_API_TOKEN` に設定する。
 2. `pnpm exec cf d1 create --name notification-hub` と `pnpm exec cf queues create --queue-name notification-hub-jobs` で専用リソースを作成する。リソース名は任意で変更できる。
 3. 運用値を環境変数で渡す（`cloudflare.config.ts` は編集しない）。ステージングと本番にはそれぞれ別の値、D1、Queue、Bot を使う。たとえば `.env.production`（無視対象）に次を書き、以降のコマンドの前に `set -a; . ./.env.production; set +a` で読み込む。公開 URL は workers.dev またはカスタムドメインを選ぶ。
 

@@ -8,7 +8,7 @@
   },
   "packageManager": "pnpm@11.25.0",
   "engines": {
-    "node": ">=24"
+    "node": ">=24.24.0 <25 || >=26.15.1 <27"
   },
   "scripts": {
     "admin": "node packages/cli/index.ts",

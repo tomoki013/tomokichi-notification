@@ -4,7 +4,7 @@ Cloudflare Workers 上でセルフホストする通知基盤です。サービ�
 
 ## Quick Start
 
-Node.js 24 と pnpm 11 を用意します。以下はローカル D1、Queue、Mock Provider で動作します。
+Node.js 26.15.1（`.node-version`）と pnpm 11 を用意します。以下はローカル D1、Queue、Mock Provider で動作します。
 
 ```sh
 pnpm install --frozen-lockfile

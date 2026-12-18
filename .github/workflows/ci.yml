@@ -18,8 +18,9 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: pnpm
+      - run: node -p "'Node ' + process.version + ' / V8 ' + process.versions.v8"
       - run: pnpm install --frozen-lockfile
       - run: pnpm types
       - run: pnpm check

@@ -96,10 +96,12 @@ export class Notifications {
         (_, field: "title" | "body" | "kind" | "service") => fields[field]);
       const delivery = crypto.randomUUID();
       const text = Array.from(rendered.trim() || item.title).slice(0, 1800).join("");
+      // An operator's own template decides the wording, so it replaces the card too.
+      const card = item.card && !route.template ? JSON.stringify(item.card) : null;
       jobs.push({ kind: "delivery", id: delivery });
-      statements.push(query(`INSERT INTO notification_hub_deliveries(id,notification_id,destination,destination_identity,text,status,available_at,created_at)
-        SELECT ?,id,?,?,?,'pending',?,? FROM notification_hub_notifications WHERE id=?`,
-      delivery, route.destination, await destinationIdentity(target), text, now, now, id));
+      statements.push(query(`INSERT INTO notification_hub_deliveries(id,notification_id,destination,destination_identity,text,card,status,available_at,created_at)
+        SELECT ?,id,?,?,?,?,'pending',?,? FROM notification_hub_notifications WHERE id=?`,
+      delivery, route.destination, await destinationIdentity(target), text, card, now, now, id));
     }
     const [insert] = await this.db.batch(statements);
     if (!insert?.meta.changes) {

@@ -1,4 +1,4 @@
-import { actionRole, type Connections, type DeliveryResult, type Job, type Provider } from "../contracts/index.ts";
+import { actionRole, type Card, type Connections, type DeliveryResult, type Job, type Provider } from "../contracts/index.ts";
 import { Database } from "./db.ts";
 import { destinationIdentity } from "./notifications.ts";
 import { permission } from "./sql.ts";
@@ -8,6 +8,7 @@ interface Delivery extends Lease {
   destination: string;
   destination_identity: string;
   text: string;
+  card: string | null;
 }
 interface Action extends Lease {
   action_id: string;
@@ -70,9 +71,10 @@ export class Jobs {
     const snoozeUntil = Math.max(global?.value.snoozeUntil ?? 0, target.value.snoozeUntil);
     if (snoozeUntil > now) return { defer: item.destination };
     const provider = this.providers.get(target.value.provider);
-    return provider
-      ? provider.send(target.value.address, item.text, item.id)
-      : { status: "failed", code: "provider_unavailable" };
+    if (!provider) return { status: "failed", code: "provider_unavailable" };
+    return item.card
+      ? provider.send(target.value.address, item.text, item.id, JSON.parse(item.card) as Card)
+      : provider.send(target.value.address, item.text, item.id);
   }
 
   async action(item: Action): Promise<DeliveryResult | { status: "canceled"; code: string }> {

@@ -8,7 +8,7 @@ import { digest } from "../packages/core/crypto.ts";
 import { Database } from "../packages/core/db.ts";
 import { Jobs } from "../packages/core/jobs.ts";
 import { Notifications } from "../packages/core/notifications.ts";
-import { writeSetting } from "../packages/core/sql.ts";
+import { retryDelivery, writeSetting } from "../packages/core/sql.ts";
 import { parseTextCommand, renderView, type Identity, type View } from "../packages/interactions/index.ts";
 import { commands, Management, sessionDuration } from "../packages/management/index.ts";
 import { Views } from "../packages/management/views.ts";
@@ -40,7 +40,8 @@ beforeAll(async () => {
     d1Databases: { DB: "test", UPGRADE: "legacy-upgrade" }, queueProducers: { JOBS: "test-jobs" }
   }));
   db = new Database(await miniflare.getD1Database("DB"));
-  const migration = await readFile(new URL("../shared-migrations/0001_initial.sql", import.meta.url), "utf8");
+  const migration = (await Promise.all(["0001_initial.sql", "0002_delivery_card.sql"].map(file =>
+    readFile(new URL(`../shared-migrations/${file}`, import.meta.url), "utf8")))).join("\n").replace(/^--.*$/gm, "");
   await db.binding.batch(migration.split(";").map(sql => sql.trim()).filter(Boolean).map(sql => db.binding.prepare(sql)));
 });
 
@@ -150,6 +151,24 @@ describe("notification delivery", () => {
     expect(queued).toHaveLength(1);
     await db.batch([writeSetting("services", "sample", { label: "Sample", enabled: false, publisher: "support-core" }, 2)]);
     expect(await notices.acceptFromPublisher("sample", "support-core", payload, now)).toEqual({ status: "ignored" });
+  });
+
+  test("keeps a card with its delivery and its retry, except where a template sets the wording", async () => {
+    const card = { title: "🟡 Zakkary", sections: [{ heading: "使用量", rows: [{ label: "件数", value: "12" }] }], links: [] };
+    await notices.accept("sample", key, { ...sample("templated"), card }, now);
+    expect(await db.first("SELECT card FROM notification_hub_deliveries")).toEqual({ card: null });
+    await db.run("DELETE FROM notification_hub_settings WHERE kind='routing' AND id='a'");
+    expect((await notices.accept("sample", key, { ...sample("card"), card }, now)).status).toBe("accepted");
+    const send = vi.fn(async () => ({ status: "failed" as const, code: "x" }));
+    providers.set("mock", { send, health: async () => true });
+    await jobs.run(queued[1], now);
+    expect(send).toHaveBeenCalledExactlyOnceWith("inbox", "Alert card\nSample", queued[1].id, card);
+    const retry = crypto.randomUUID();
+    await db.batch([retryDelivery(queued[1].id, retry, now)]);
+    expect(await db.first("SELECT card FROM notification_hub_deliveries WHERE id=?", retry)).toEqual({ card: JSON.stringify(card) });
+    for (const bad of [{ ...card, html: "<b>" }, { ...card, links: [{ label: "x", url: "javascript:alert(1)" }] }]) {
+      expect(await notices.accept("sample", key, { ...sample("bad"), card: bad }, now)).toEqual({ status: "invalid" });
+    }
   });
 
   test("recovers lost queue wakeups, defers snoozed work and cancels a changed address", async () => {
@@ -327,6 +346,34 @@ describe("Telegram adapters", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  test("draws a card as an escaped rich message, and falls back to text only when it is refused", async () => {
+    const card = {
+      title: "🔴 Zakkary", subtitle: "<b>&", links: [{ label: "状態を見る", url: "https://status.example.test/" }],
+      sections: [{ heading: "正常 → 停止", rows: [{ label: "Web" }, { label: "件数", value: "1 < 2" }], note: "注" }]
+    };
+    const calls: { method: string; body: Record<string, any> }[] = [];
+    const respond = (replies: object[]) => new TelegramProvider(token, async (input, init) => {
+      calls.push({ method: String(input).split("/").pop()!, body: JSON.parse(String(init?.body)) });
+      return Response.json(replies.shift());
+    });
+    expect(await respond([{ ok: true }]).send("10", "text", "id", card)).toEqual({ status: "sent" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe("sendRichMessage");
+    expect(calls[0].body.rich_message.html).toBe("<h2>🔴 Zakkary</h2><p><b>&lt;b&gt;&amp;</b></p><h4>正常 → 停止</h4><p>注</p>" +
+      '<table bordered striped><tr><td colspan="2">Web</td></tr><tr><td>件数</td><td align="right"><b>1 &lt; 2</b></td></tr></table>');
+    expect(calls[0].body.reply_markup.inline_keyboard[0][0].url).toBe("https://status.example.test/");
+
+    calls.length = 0;
+    expect(await respond([{ ok: false, error_code: 400 }, { ok: true }]).send("10", "text", "id", card)).toEqual({ status: "sent" });
+    expect(calls.map(({ method }) => method)).toEqual(["sendRichMessage", "sendMessage"]);
+    expect(calls[1].body.text).toBe("text");
+
+    calls.length = 0;
+    expect((await respond([{ ok: false, error_code: 502 }]).send("10", "text", "id", card)).status).toBe("uncertain");
+    expect((await respond([{ ok: false, error_code: 429 }]).send("10", "text", "id", card)).status).toBe("retry");
+    expect(calls).toHaveLength(2);
   });
 
   test("never follows a redirect from Telegram", async () => {

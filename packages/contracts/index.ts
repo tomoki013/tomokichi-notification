@@ -5,12 +5,35 @@ export const role = z.enum(["viewer", "operator", "admin", "owner"]);
 export type Role = z.infer<typeof role>;
 export const ranks: Record<Role, number> = { viewer: 0, operator: 1, admin: 2, owner: 3 };
 
+const line = (max: number) => z.string().trim().min(1).max(max);
+const cardUrl = z.url({ protocol: /^https$/ }).max(500).refine(value => {
+  const parsed = new URL(value);
+  return !parsed.username && !parsed.password;
+});
+/**
+ * An optional layout of the same notification: headed tables and link buttons.
+ * It is plain data, never markup. A provider that cannot draw it sends `title`
+ * and `body` instead, so those must stand on their own.
+ */
+export const card = z.strictObject({
+  title: line(120),
+  subtitle: line(200).optional(),
+  sections: z.array(z.strictObject({
+    heading: line(120),
+    rows: z.array(z.strictObject({ label: line(120), value: line(120).optional() })).max(30).default([]),
+    note: line(300).optional()
+  })).max(20).default([]),
+  links: z.array(z.strictObject({ label: line(40), url: cardUrl })).max(6).default([])
+}).refine(value => JSON.stringify(value).length <= 12_000);
+export type Card = z.output<typeof card>;
+
 export const event = z.strictObject({
   id: z.string().regex(/^[A-Za-z0-9._:-]{1,120}$/),
   kind: identifier,
   title: z.string().trim().min(1).max(120),
   body: z.string().trim().max(1200).default(""),
-  requiresAction: z.boolean().default(false)
+  requiresAction: z.boolean().default(false),
+  card: card.optional()
 });
 export type NotificationEvent = z.input<typeof event>;
 
@@ -77,7 +100,7 @@ export type DeliveryResult =
 
 export interface Provider {
   accepts?(address: string): boolean;
-  send(address: string, text: string, idempotencyKey: string): Promise<DeliveryResult>;
+  send(address: string, text: string, idempotencyKey: string, card?: Card): Promise<DeliveryResult>;
   health(): Promise<boolean>;
 }
 

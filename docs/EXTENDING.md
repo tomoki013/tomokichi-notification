@@ -18,6 +18,21 @@ await new NotificationClient(workerOrigin, "sample", process.env.NOTIFICATION_KE
 
 イベント種別は連携側で決め、`kind` として送ります。ルールのイベント名を一致させて配信先を設定します。`id` はサービスごとに一意で、再送時に同じ内容と ID を使います。正常受付は `202` と通知 ID、同じ ID と異なる内容は `409`。同じ認証キーで別サービスへ送信することはできません。受付処理と配信処理は非同期です。通知のタイトル・本文はチャットで読める情報に加工してから渡します。
 
+### カード
+
+`card` を付けると、対応する配信先では見出し・表・リンクボタンで表示します（Telegram のリッチメッセージ）。
+
+```ts
+card: {
+  title: "🟡 Sample",
+  subtitle: "アクセスが急増",
+  sections: [{ heading: "直近1時間", rows: [{ label: "リクエスト", value: "780 件" }], note: "普段は 31 件" }],
+  links: [{ label: "状態を見る", url: "https://status.example.test/" }]
+}
+```
+
+値は文字だけで、HTML は書けません。Discord などカードに対応しない配信先、Telegram がカードを拒否したとき、ルールに独自テンプレートがあるときは `title` と `body` を送ります。どちらも単独で読める内容にしてください。
+
 ## Provider と Interaction Adapter
 
 配信先を拡張するには `packages/contracts/index.ts` の `Provider` を実装して Worker の Provider マップに登録します。名前、宛先の検証、接続確認、エラー分類を定義します。配信が独自の冪等キーを受け付ける場合は `send` の第 3 引数を利用してください。Mock は `inbox` のような宛先を成功として扱い、`fail` は失敗を再現します。

@@ -43,8 +43,8 @@ export function releaseDeferredDeliveries(kind: ConfigKind, id: string, now: num
 }
 
 export function retryDelivery(id: string, retryId: string, now: number, guard = query("1")): Query {
-  return query(`INSERT INTO notification_hub_deliveries(id, notification_id, destination, destination_identity, text, status, available_at, retry_of, created_at)
-    SELECT ?, notification_id, destination, destination_identity, text, 'pending', ?,id,?
+  return query(`INSERT INTO notification_hub_deliveries(id, notification_id, destination, destination_identity, text, card, status, available_at, retry_of, created_at)
+    SELECT ?, notification_id, destination, destination_identity, text, card, 'pending', ?,id,?
     FROM notification_hub_deliveries WHERE id=? AND status IN ('failed','uncertain','canceled') AND ${guard.sql}
     ON CONFLICT DO NOTHING`, retryId, now, now, id, ...guard.values);
 }

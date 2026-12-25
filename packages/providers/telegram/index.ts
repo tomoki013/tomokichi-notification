@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DeliveryResult, Provider } from "../../contracts/index.ts";
+import type { Card, DeliveryResult, Provider } from "../../contracts/index.ts";
 import { readJson } from "../../contracts/http.ts";
 import { parseTextCommand, renderView, type Input, type InteractionAdapter, type View } from "../../interactions/index.ts";
 
@@ -35,6 +35,25 @@ export async function telegramCall(token: string, method: string, data: object, 
   }
 }
 
+const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+const escape = (text: string) => text.replace(/[&<>"]/g, character => entities[character]!);
+
+/** The HTML of a Telegram rich message. Everything a service sent is escaped. */
+export function cardHtml(card: Card): string {
+  const row = ({ label, value }: Card["sections"][number]["rows"][number]) => value === undefined
+    ? `<tr><td colspan="2">${escape(label)}</td></tr>`
+    : `<tr><td>${escape(label)}</td><td align="right"><b>${escape(value)}</b></td></tr>`;
+  return [
+    `<h2>${escape(card.title)}</h2>`,
+    ...(card.subtitle ? [`<p><b>${escape(card.subtitle)}</b></p>`] : []),
+    ...card.sections.flatMap(({ heading, rows, note }) => [
+      `<h4>${escape(heading)}</h4>`,
+      ...(note ? [`<p>${escape(note)}</p>`] : []),
+      ...(rows.length ? [`<table bordered striped>${rows.map(row).join("")}</table>`] : [])
+    ])
+  ].join("");
+}
+
 export class TelegramProvider implements Provider {
   readonly token: string;
   readonly transport: typeof fetch;
@@ -48,11 +67,30 @@ export class TelegramProvider implements Provider {
     return /^-?[1-9]\d{0,15}$/.test(address) && Number.isSafeInteger(Number(address));
   }
 
-  async send(address: string, text: string): Promise<DeliveryResult> {
+  async send(address: string, text: string, _idempotencyKey?: string, card?: Card): Promise<DeliveryResult> {
     if (!this.accepts(address)) return { status: "failed", code: "invalid_destination" };
-    const result = await telegramCall(this.token, "sendMessage", {
+    if (card) {
+      const rich = await this.sendCard(address, card);
+      // Only a definite refusal is followed by the plain text: after an unknown
+      // outcome a second message could be a duplicate.
+      if (rich.status !== "failed") return rich;
+      console.error(JSON.stringify({ event: "telegram_card_rejected" }));
+    }
+    return this.result(await telegramCall(this.token, "sendMessage", {
       chat_id: address, text, protect_content: true, link_preview_options: { is_disabled: true }
-    }, this.transport);
+    }, this.transport));
+  }
+
+  private async sendCard(address: string, card: Card) {
+    const buttons = card.links.map(({ label, url }) => [{ text: label, url, style: "primary" }]);
+    return this.result(await telegramCall(this.token, "sendRichMessage", {
+      chat_id: address, protect_content: true,
+      rich_message: { html: cardHtml(card), skip_entity_detection: true },
+      ...(buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {})
+    }, this.transport));
+  }
+
+  private result(result: Awaited<ReturnType<typeof telegramCall>>): DeliveryResult {
     if (result?.ok) return { status: "sent" };
     if (result?.error_code === 429) return {
       status: "retry", code: "telegram_rate_limited",

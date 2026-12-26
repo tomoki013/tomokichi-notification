@@ -1,9 +1,26 @@
 import type { DeliveryResult, Provider } from "../../contracts/index.ts";
 
-/** Resend is the only transport. `EMAIL_FROM` is one sender for the whole hub: `Name <address>`. */
+/** Resend is the only transport. A sender is `Name <address>` with a key that may send for its domain. */
 export const resendKey = /^re_[A-Za-z0-9_]{16,200}$/;
 export const emailSender = /^[^<>\r\n"]{1,60} <[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+>$/;
 const mailbox = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+
+/**
+ * `EMAIL_API_KEY` + `EMAIL_FROM` is the provider `email`. A suffix adds a sender with its own key:
+ * `EMAIL_API_KEY_SHOP` + `EMAIL_FROM_SHOP` is `email-shop`. Incomplete or invalid pairs are left out.
+ */
+export function emailSenders(env: object): Map<string, EmailProvider> {
+  const values = env as Record<string, unknown>;
+  const senders = new Map<string, EmailProvider>();
+  for (const [name, from] of Object.entries(values)) {
+    const suffix = /^EMAIL_FROM((?:_[A-Z0-9]+)*)$/.exec(name)?.[1];
+    if (suffix === undefined) continue;
+    const key = values[`EMAIL_API_KEY${suffix}`];
+    if (typeof key !== "string" || typeof from !== "string" || !resendKey.test(key) || !emailSender.test(from)) continue;
+    senders.set(`email${suffix.toLowerCase().replaceAll("_", "-")}`, new EmailProvider(key, from));
+  }
+  return senders;
+}
 
 /** Mails the plain text of a notification: its first line is the subject. */
 export class EmailProvider implements Provider {

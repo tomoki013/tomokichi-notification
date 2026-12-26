@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { EmailProvider, emailSender } from "../packages/providers/email/index.ts";
+import { EmailProvider, emailSender, emailSenders } from "../packages/providers/email/index.ts";
 
 const from = "Notifications <notification@example.com>";
 function provider(answer: () => Response) {
@@ -31,6 +31,19 @@ describe("email destinations", () => {
     expect(calls).toHaveLength(0);
     expect(emailSender.test(from)).toBe(true);
     expect(emailSender.test("notification@example.com")).toBe(false);
+  });
+
+  test("keeps each sender with its own key", () => {
+    const key = `re_${"a".repeat(20)}`;
+    const shop = `re_${"b".repeat(20)}`;
+    const senders = emailSenders({
+      EMAIL_API_KEY: key, EMAIL_FROM: from,
+      EMAIL_API_KEY_MY_SHOP: shop, EMAIL_FROM_MY_SHOP: "Shop <notification@shop.example>",
+      EMAIL_FROM_NO_KEY: from, EMAIL_API_KEY_BAD: key, EMAIL_FROM_BAD: "notification@example.com"
+    });
+    expect([...senders].map(([id, sender]) => [id, sender.key, sender.from])).toEqual([
+      ["email", key, from], ["email-my-shop", shop, "Shop <notification@shop.example>"]
+    ]);
   });
 
   test("retries what may pass and gives up on a refusal", async () => {

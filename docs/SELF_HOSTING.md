@@ -43,7 +43,7 @@ Bot 設定の実機確認では、本人が登録した個人チャットから�
 
 ## メールで受け取る
 
-[Resend](https://resend.com) で送信元ドメインを検証し、そのドメインに限定した送信専用キーを作る。差出人は基盤全体で 1 つ、宛先は配信先ごとに持つ。
+[Resend](https://resend.com) で送信元ドメインを検証し、そのドメインに限定した送信専用キーを作る。宛先は配信先ごとに持つ。
 
 ```sh
 pnpm exec cf workers secrets update EMAIL_API_KEY --worker "$NOTIFICATION_WORKER_NAME" --type secret_text
@@ -51,6 +51,8 @@ pnpm exec cf workers secrets update EMAIL_FROM --worker "$NOTIFICATION_WORKER_NA
 printf '%s\n' '{"label":"Sample のメール","provider":"email","address":"sample-ops@example.com"}' |
   pnpm admin --remote config-put providers sample-mail -
 ```
+
+差出人を増やすには、キーと差出人の両方に同じ接尾辞を付けて登録する。`EMAIL_API_KEY_SHOP` と `EMAIL_FROM_SHOP` を登録すると、配信先の `provider` に `email-shop` を指定できる。
 
 サービスやイベントごとに宛先を分けるには、それぞれの配信先へのルールを作る。通知のタイトルが件名、本文がメール本文になる。カードの表とボタンはメールには出ない。
 

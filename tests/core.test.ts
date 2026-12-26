@@ -138,6 +138,13 @@ describe("notification delivery", () => {
     expect(await db.first("SELECT status,attempts FROM notification_hub_deliveries")).toEqual({ status: "sent", attempts: 1 });
   });
 
+  test("accepts one service from each of several publishers", async () => {
+    await db.batch([writeSetting("services", "sample", { label: "Sample", enabled: true, publisher: ["support-core", "moderation"] }, 1)]);
+    for (const publisher of ["support-core", "moderation"])
+      expect((await notices.acceptFromPublisher("sample", publisher, sample(publisher), now)).status).toBe("accepted");
+    expect(await notices.acceptFromPublisher("sample", "other-core", sample("other"), now)).toEqual({ status: "ignored" });
+  });
+
   test("accepts only enabled services registered to the binding publisher", async () => {
     const payload = sample("binding");
     expect(await notices.acceptFromPublisher("sample", "support-core", payload, now)).toEqual({ status: "ignored" });

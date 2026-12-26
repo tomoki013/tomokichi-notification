@@ -254,7 +254,7 @@ export class Views {
       buttons.push(prepare("1 時間スヌーズ", snooze(3_600_000)), prepare("スヌーズ解除", snooze()));
     }
     if ("text" in value) lines.push(value.text);
-    if ("publisher" in value && value.publisher) lines.push(`連携元  ${value.publisher}`);
+    if ("publisher" in value && value.publisher) lines.push(`連携元  ${[value.publisher].flat().join("、")}`);
     if ("mode" in value) {
       const service = await this.db.config("services", value.service);
       const connection = this.connections[value.service];

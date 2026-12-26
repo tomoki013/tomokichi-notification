@@ -37,7 +37,7 @@ export class Notifications {
   async acceptFromPublisher(service: string, publisher: string, input: unknown, now = Date.now()) {
     const grant = query(`EXISTS (
       SELECT 1 FROM notification_hub_settings WHERE kind='services' AND id=?
-      AND json_extract(value,'$.enabled')=1 AND json_extract(value,'$.publisher')=?
+      AND json_extract(value,'$.enabled')=1 AND EXISTS(SELECT 1 FROM json_each(notification_hub_settings.value,'$.publisher') p WHERE p.value=?)
     )`, service, publisher);
     if (!await this.db.first(`SELECT 1 WHERE ${grant.sql}`, ...grant.values)) return { status: "ignored" } as const;
     const result = await this.acceptAuthorized(service, input, grant, now);

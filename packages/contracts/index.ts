@@ -58,7 +58,11 @@ export const settings = {
       return !/\{\{|\}\}/.test(text.replace(/\{\{(?:title|body|kind|service)\}\}/g, ""));
     }), enabled
   }),
-  services: z.strictObject({ label, enabled, publisher: identifier.optional() }),
+  services: z.strictObject({
+    label, enabled,
+    // Several, when more than one of your systems tells about the same service.
+    publisher: z.union([identifier, z.array(identifier).min(1).max(10)]).optional()
+  }),
   actions: z.discriminatedUnion("mode", [
     z.strictObject({ mode: z.literal("link"), label, service: identifier, enabled }),
     z.strictObject({

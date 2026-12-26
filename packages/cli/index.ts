@@ -8,6 +8,7 @@ import { configKind, identifier, parseSetting, role } from "../contracts/index.t
 import { digest } from "../core/crypto.ts";
 import { audit, inlineSql, query, releaseDeferredDeliveries, retryDelivery, writeSetting, type Query } from "../core/sql.ts";
 import { commands } from "../management/model.ts";
+import { webhookCalls } from "../providers/telegram/webhook.ts";
 import { telegramCall, telegramSecret, telegramToken } from "../providers/telegram/index.ts";
 
 const help = `Usage: pnpm admin [--remote] [--shared] [--persist-to path] <command>
@@ -312,12 +313,7 @@ async function main() {
       const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
       if (!secret || !telegramSecret.test(secret)) throw new Error("Invalid or missing TELEGRAM_WEBHOOK_SECRET.");
       const base = origin(args[0]);
-      await telegram("setMyCommands", {
-        commands: Object.entries(commands).map(([name, description]) => ({ command: name, description }))
-      });
-      await telegram("setWebhook", {
-        url: base + "/v1/telegram/webhook", secret_token: secret, allowed_updates: ["message", "callback_query"]
-      });
+      for (const [method, data] of webhookCalls(base, secret, commands)) await telegram(method, data);
       console.log("Telegram webhook configured.");
       break;
     }

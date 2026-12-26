@@ -10,6 +10,9 @@ import { bindings, defineConfig, triggers } from "cf/config";
 // staging and production stay separate (see docs/SELF_HOSTING.md):
 //   NOTIFICATION_WORKER_NAME, NOTIFICATION_D1_NAME, NOTIFICATION_D1_ID,
 //   NOTIFICATION_QUEUE, NOTIFICATION_CORE_SERVICE (gateway only).
+// The hub's public address is optional too:
+//   NOTIFICATION_HOST          a hostname in your Cloudflare zone, such as notify.example.com
+//   NOTIFICATION_WORKERS_DEV   "false" once every sender and webhook uses NOTIFICATION_HOST
 // The hub's optional Discord Bot (docs/DISCORD.md) takes two more:
 //   NOTIFICATION_DISCORD_CONFIG   path to the JSON for DISCORD_CONFIG
 //   NOTIFICATION_SERVICES         JSON {"BINDING":"worker"} for the Workers its commands reach
@@ -62,6 +65,9 @@ export const hub = {
     compatibilityDate: "2026-12-05",
     entrypoint: "apps/worker/src/entrypoint.ts",
     previewUrls: false,
+    ...(env.NOTIFICATION_HOST ? { domains: [env.NOTIFICATION_HOST] } : {}),
+    // Said outright: with a domain set, leaving it out would turn it off.
+    workersDev: env.NOTIFICATION_WORKERS_DEV !== "false",
     observability,
     triggers: [triggers.scheduled({ schedule: "* * * * *" }), consumer],
     env: {

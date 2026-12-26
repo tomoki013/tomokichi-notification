@@ -11,7 +11,10 @@
    NOTIFICATION_D1_NAME=notification-hub
    NOTIFICATION_D1_ID=<cf d1 create が返した ID>
    NOTIFICATION_QUEUE=notification-hub-jobs
+   NOTIFICATION_HOST=notify.example.com   # カスタムドメインを使うときだけ
    ```
+
+   `NOTIFICATION_HOST` を設定しても workers.dev の URL は残る。送信元と Webhook をすべて新しいホストに移してから、`NOTIFICATION_WORKERS_DEV=false` を設定して閉じる。
 
 4. `pnpm admin --remote migrate` を実行し、`pnpm exec cf deploy` で Worker を配置する。Worker の HTTPS オリジンを控える。
 5. `pnpm admin --remote status https://your-worker.example.com` で D1 と HTTP を確認する。

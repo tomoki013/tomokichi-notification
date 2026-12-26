@@ -12,6 +12,7 @@ import { Views } from "../../../packages/management/views.ts";
 import { MockProvider } from "../../../packages/providers/mock/index.ts";
 import { DiscordProvider, discordToken } from "../../../packages/providers/discord/index.ts";
 import { handleDiscordInteraction, syncDiscord } from "../../../packages/providers/discord/bot.ts";
+import { EmailProvider, emailSender, resendKey } from "../../../packages/providers/email/index.ts";
 import { TelegramInteraction, TelegramProvider, telegramSecret, telegramToken } from "../../../packages/providers/telegram/index.ts";
 
 export interface NotificationBindings {
@@ -20,6 +21,9 @@ export interface NotificationBindings {
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   ACTION_CONNECTIONS?: string;
+  /** Resend key and the one sender (`Name <address>`) of every mail. Recipients are destinations. */
+  EMAIL_API_KEY?: string;
+  EMAIL_FROM?: string;
   DISCORD_BOT_TOKEN?: string;
   /** JSON, see packages/providers/discord/bot.ts. Commands name service bindings of this Worker. */
   DISCORD_CONFIG?: string;
@@ -42,6 +46,9 @@ function system(env: NotificationBindings) {
   }
   if (env.DISCORD_BOT_TOKEN && discordToken.test(env.DISCORD_BOT_TOKEN)) {
     providers.set("discord", new DiscordProvider(env.DISCORD_BOT_TOKEN));
+  }
+  if (env.EMAIL_API_KEY && env.EMAIL_FROM && resendKey.test(env.EMAIL_API_KEY) && emailSender.test(env.EMAIL_FROM)) {
+    providers.set("email", new EmailProvider(env.EMAIL_API_KEY, env.EMAIL_FROM));
   }
   let actionConnections: z.output<typeof connections> = {};
   if (env.ACTION_CONNECTIONS) {

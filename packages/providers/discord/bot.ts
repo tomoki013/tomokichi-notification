@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { digest } from "../../core/crypto.ts";
 import type { Database } from "../../core/db.ts";
+import { readState, writeState } from "../../core/state.ts";
 import { DiscordClient, discordToken, parseDiscordAddress } from "./index.ts";
 
 const snowflake = z.string().regex(/^\d{17,20}$/);
@@ -45,18 +46,6 @@ export function readDiscord(env: DiscordBindings): { token: string; config: Disc
 const application = z.object({ id: snowflake, verifyKey: z.string().regex(/^[0-9a-f]{64}$/) });
 const syncState = z.object({ hash: z.string(), at: z.number(), ok: z.boolean() });
 
-async function state<T>(db: Database, key: string, schema: z.ZodType<T>): Promise<T | null> {
-  const row = await db.first<{ value: string }>("SELECT value FROM notification_hub_state WHERE key=?", key);
-  if (!row) return null;
-  const parsed = schema.safeParse(JSON.parse(row.value));
-  return parsed.success ? parsed.data : null;
-}
-
-async function store(db: Database, key: string, value: unknown, now: number) {
-  await db.run(`INSERT INTO notification_hub_state(key,value,updated_at) VALUES (?,?,?)
-    ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, key, JSON.stringify(value), now);
-}
-
 const retryAfterFailure = 10 * 60_000;
 
 /**
@@ -69,7 +58,7 @@ export async function syncDiscord(env: DiscordBindings, db: Database, transport:
   const discord = readDiscord(env);
   if (!discord) return "unconfigured" as const;
   const hash = await digest(JSON.stringify([discord.config, await digest(discord.token)]));
-  const previous = await state(db, "discord.sync", syncState);
+  const previous = await readState(db, "discord.sync", syncState);
   if (previous?.hash === hash && (previous.ok || now - previous.at < retryAfterFailure)) return "current" as const;
 
   const client = new DiscordClient(discord.token, transport);
@@ -79,7 +68,7 @@ export async function syncDiscord(env: DiscordBindings, db: Database, transport:
     const app = application.safeParse({ id: me.body?.id, verifyKey: me.body?.verify_key });
     if (!app.success) throw new Error(`application_${me.status}`);
     // Stored before the endpoint changes: Discord checks the endpoint with a signed PING.
-    await store(db, "discord.application", app.data, now);
+    await writeState(db, "discord.application", app.data, now);
     cachedApplication = undefined;
 
     const results = await Promise.all(Object.entries(discord.config.guilds).flatMap(([guild, settings]) => [
@@ -97,7 +86,7 @@ export async function syncDiscord(env: DiscordBindings, db: Database, transport:
   } catch (error) {
     console.error(JSON.stringify({ event: "discord_sync_failed", reason: error instanceof Error ? error.message : "unknown" }));
   }
-  await store(db, "discord.sync", { hash, at: now, ok }, now);
+  await writeState(db, "discord.sync", { hash, at: now, ok }, now);
   return ok ? "synced" as const : "failed" as const;
 }
 
@@ -105,7 +94,7 @@ let cachedApplication: { at: number; value: z.output<typeof application> } | und
 
 async function currentApplication(db: Database) {
   if (cachedApplication && Date.now() - cachedApplication.at < 300_000) return cachedApplication.value;
-  const value = await state(db, "discord.application", application);
+  const value = await readState(db, "discord.application", application);
   if (value) cachedApplication = { at: Date.now(), value };
   return value;
 }

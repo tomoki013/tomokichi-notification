@@ -7,19 +7,22 @@ import { Database } from "../../../packages/core/db.ts";
 import { secretEquals } from "../../../packages/core/crypto.ts";
 import { Jobs } from "../../../packages/core/jobs.ts";
 import { Notifications } from "../../../packages/core/notifications.ts";
-import { Management } from "../../../packages/management/index.ts";
+import { commands, Management } from "../../../packages/management/index.ts";
 import { Views } from "../../../packages/management/views.ts";
 import { MockProvider } from "../../../packages/providers/mock/index.ts";
 import { DiscordProvider, discordToken } from "../../../packages/providers/discord/index.ts";
 import { handleDiscordInteraction, syncDiscord } from "../../../packages/providers/discord/bot.ts";
 import { emailSenders } from "../../../packages/providers/email/index.ts";
 import { TelegramInteraction, TelegramProvider, telegramSecret, telegramToken } from "../../../packages/providers/telegram/index.ts";
+import { syncTelegram } from "../../../packages/providers/telegram/webhook.ts";
 
 export interface NotificationBindings {
   DB: D1Database;
   JOBS: Queue;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
+  /** `https://` and the hub's own hostname. With it the hub keeps its Telegram webhook in place itself. */
+  PUBLIC_ORIGIN?: string;
   ACTION_CONNECTIONS?: string;
   /** Resend key and default sender (`Name <address>`). A suffix on both adds a sender, see emailSenders. */
   EMAIL_API_KEY?: string;
@@ -153,6 +156,7 @@ export async function maintainNotifications(env: NotificationBindings) {
     { sql: "DELETE FROM notification_hub_interaction_receipts WHERE created_at<?", values: [now - 7 * day] }
   ]);
   if (env.DISCORD_CONFIG) await syncDiscord(env, db);
+  await syncTelegram(env, db, commands);
 }
 
 export default {

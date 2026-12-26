@@ -52,7 +52,7 @@ function discord() {
   return {
     ...(path ? { DISCORD_CONFIG: bindings.text(JSON.stringify(JSON.parse(readFileSync(path, "utf8")))) } : {}),
     ...Object.fromEntries(Object.entries(services).map(([name, worker]) => {
-      if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name) || ["DB", "JOBS"].includes(name)) throw new Error(`Invalid binding ${name}`);
+      if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name) || ["DB", "JOBS", "PUBLIC_ORIGIN"].includes(name)) throw new Error(`Invalid binding ${name}`);
       const [service, exportName] = worker.split("#");
       return [name, bindings.worker({ worker: service!, ...(exportName ? { exportName } : {}) })];
     })),
@@ -77,6 +77,8 @@ export const hub = {
         id: env.NOTIFICATION_D1_ID ?? localDatabaseId,
       }),
       JOBS: bindings.queue({ name: queue }),
+      // The hub registers its Telegram webhook under this address itself.
+      ...(env.NOTIFICATION_HOST ? { PUBLIC_ORIGIN: bindings.text(`https://${env.NOTIFICATION_HOST}`) } : {}),
       ...discord(),
     },
   },

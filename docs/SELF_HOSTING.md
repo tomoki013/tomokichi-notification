@@ -41,4 +41,17 @@
 
 Bot 設定の実機確認では、本人が登録した個人チャットからメニュー、返信入力、取消、配信履歴を確認する。動作確認が終わったら一時的な Token 環境変数を解除する。
 
+## メールで受け取る
+
+[Resend](https://resend.com) で送信元ドメインを検証し、そのドメインに限定した送信専用キーを作る。差出人は基盤全体で 1 つ、宛先は配信先ごとに持つ。
+
+```sh
+pnpm exec cf workers secrets update EMAIL_API_KEY --worker "$NOTIFICATION_WORKER_NAME" --type secret_text
+pnpm exec cf workers secrets update EMAIL_FROM --worker "$NOTIFICATION_WORKER_NAME" --type secret_text   # Notifications <notification@example.com>
+printf '%s\n' '{"label":"Sample のメール","provider":"email","address":"sample-ops@example.com"}' |
+  pnpm admin --remote config-put providers sample-mail -
+```
+
+サービスやイベントごとに宛先を分けるには、それぞれの配信先へのルールを作る。通知のタイトルが件名、本文がメール本文になる。カードの表とボタンはメールには出ない。
+
 シークレットの設定方法は [Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) を参照。Telegram の仕様は [Telegram Bot API](https://core.telegram.org/bots/api#setwebhook) を参照。

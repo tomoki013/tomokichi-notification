@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "project": {
+    "name": "tomokichi-notification",
+    "owner": "tomokichi",
+    "type": "api"
+  },
+  "repository": {
+    "default_branch": "main"
+  },
+  "checks": {
+    "required": [
+      "diff",
+      "secret-scan",
+      "dependency-scan",
+      "typecheck",
+      "test",
+      "build"
+    ]
+  },
+  "mcp": {
+    "allowed": []
+  },
+  "production": {
+    "enabled": true
+  },
+  "operations": {
+    "level": "service"
+  },
+  "maturity": "production"
+}

@@ -38,7 +38,9 @@ export class DiscordClient {
 
   async call(method: string, path: string, body?: unknown) {
     if (!discordToken.test(this.token)) throw new Error("discord_token_invalid");
-    const response = await this.transport(`${api}${path}`, {
+    // Called on its own: Workers refuse a global fetch that is called as a method.
+    const { transport } = this;
+    const response = await transport(`${api}${path}`, {
       method,
       headers: { authorization: `Bot ${this.token}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),

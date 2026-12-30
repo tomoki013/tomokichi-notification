@@ -121,6 +121,7 @@ export class Management {
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) return retry("JSON オブジェクトを入力してください。");
       const merged = { ...entry?.value, ...patch } as Record<string, unknown>;
       if (form.kind === "routing" && merged.template === null) delete merged.template;
+      if (form.kind === "routing" && merged.variant === null) delete merged.variant;
       if (form.kind === "services" && merged.publisher === null) delete merged.publisher;
       value = parseSetting(form.kind, merged);
     } catch {

@@ -160,6 +160,26 @@ describe("notification delivery", () => {
     expect(await notices.acceptFromPublisher("sample", "support-core", payload, now)).toEqual({ status: "ignored" });
   });
 
+  test("a route with a variant sends only that one, and nothing when the event has none", async () => {
+    await db.batch([
+      writeSetting("providers", "public", { label: "Public", provider: "mock", address: "public", enabled: true, snoozeUntil: 0 }, 0),
+      writeSetting("routing", "public", { label: "Public", service: "sample", event: "*", destination: "public", variant: "public", enabled: true }, 0)
+    ]);
+    const deliveries = () => db.all<{ destination: string }>("SELECT destination,text,card FROM notification_hub_deliveries ORDER BY destination");
+    await notices.accept("sample", key, { ...sample("private"), body: "secret" }, now);
+    expect((await deliveries()).map(row => row.destination)).toEqual(["mock"]);
+    await notices.accept("sample", key, { ...sample("other"), variants: { someone: { title: "No" } } }, now);
+    expect((await deliveries()).map(row => row.destination)).toEqual(["mock", "mock"]);
+    await db.run("DELETE FROM notification_hub_deliveries");
+    const card = { title: "Open", sections: [], links: [] };
+    await notices.accept("sample", key, {
+      ...sample("both"), body: "secret", card: { ...card, title: "secret" }, variants: { public: { title: "Open", body: "news", card } }
+    }, now);
+    const [, open] = await deliveries();
+    expect(open).toEqual({ destination: "public", text: "Open\nnews", card: JSON.stringify(card) });
+    expect(JSON.stringify(open)).not.toContain("secret");
+  });
+
   test("keeps a card with its delivery and its retry, except where a template sets the wording", async () => {
     const card = { title: "🟡 Zakkary", sections: [{ heading: "使用量", rows: [{ label: "件数", value: "12" }] }], links: [] };
     await notices.accept("sample", key, { ...sample("templated"), card }, now);

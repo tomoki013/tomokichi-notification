@@ -91,3 +91,13 @@ pnpm admin --remote \
 共有 D1 の新規導入には `shared-migrations` を使い、移行記録テーブルを `notification_hub_migrations` にします。管理 CLI では `pnpm admin --remote --shared <command>` がこの設定です。単独の通知 Worker とその既存 DB は `migrations` を使います。移行は通知テーブルの既存データを保持して `notification_hub_*` に移します。
 
 共有 D1 のバックアップと復元は他の機能のテーブルを含めて実施します。既存の問い合わせデータを持つ D1 に広い SQL 実行権を公開 Worker から付与する必要はありません。
+
+## 読み手ごとに中身を変える
+
+同じ知らせを、社内の数字を除いて別の人にも送りたいときは、`variants` に名前を付けて添えます。
+
+```ts
+variants: { zakkary: { title: "🟡 Zakkary｜アクセスが急増", body: "…", card: { … } } }
+```
+
+配信ルール（`routing`）に `"variant": "zakkary"` を書くと、その配信先には `variants.zakkary` だけを送ります。イベントにその名前が無ければ、元の内容には戻さず、何も送りません。`variant` の無いルールは今までどおり元の内容を送ります。

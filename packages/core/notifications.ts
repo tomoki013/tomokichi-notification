@@ -57,8 +57,10 @@ export class Notifications {
       ? { status: "accepted", id: existing.id } as const
       : { status: "conflict" } as const;
 
-    const routes = await this.db.all<{ destination: string; target: string; template: string | null }>(`
-      SELECT json_extract(r.value,'$.destination') AS destination, d.value AS target, t.value AS template
+    const variants = JSON.stringify(Object.keys(item.variants ?? {}));
+    const routes = await this.db.all<{ destination: string; target: string; template: string | null; variant: string | null }>(`
+      SELECT json_extract(r.value,'$.destination') AS destination, d.value AS target, t.value AS template,
+        json_extract(r.value,'$.variant') AS variant
       FROM notification_hub_settings r
       JOIN notification_hub_settings d ON d.kind='providers' AND d.id=json_extract(r.value,'$.destination')
       LEFT JOIN notification_hub_settings t ON t.kind='templates' AND t.id=json_extract(r.value,'$.template')
@@ -68,6 +70,7 @@ export class Notifications {
         AND json_extract(r.value,'$.service') IN (?, '*')
         AND json_extract(r.value,'$.event') IN (?, '*')
         AND (json_extract(r.value,'$.template') IS NULL OR t.id IS NOT NULL)
+        AND (json_extract(r.value,'$.variant') IS NULL OR json_extract(r.value,'$.variant') IN (SELECT value FROM json_each(?)))
         AND NOT EXISTS (
           SELECT 1 FROM notification_hub_settings x
           LEFT JOIN notification_hub_settings xt ON xt.kind='templates' AND xt.id=json_extract(x.value,'$.template')
@@ -77,8 +80,9 @@ export class Notifications {
             AND json_extract(x.value,'$.service') IN (?, '*')
             AND json_extract(x.value,'$.event') IN (?, '*')
             AND (json_extract(x.value,'$.template') IS NULL OR xt.id IS NOT NULL)
+            AND (json_extract(x.value,'$.variant') IS NULL OR json_extract(x.value,'$.variant') IN (SELECT value FROM json_each(?)))
         )
-      ORDER BY r.id LIMIT ?`, service, item.kind, service, item.kind, MAX_DESTINATIONS + 1);
+      ORDER BY r.id LIMIT ?`, service, item.kind, variants, service, item.kind, variants, MAX_DESTINATIONS + 1);
     if (routes.length > MAX_DESTINATIONS) return { status: "routing_limit" } as const;
 
     const id = crypto.randomUUID();
@@ -91,13 +95,16 @@ export class Notifications {
     for (const route of routes) {
       const target = parseSetting("providers", JSON.parse(route.target));
       const template = route.template ? parseSetting("templates", JSON.parse(route.template)).text : defaultTemplate;
-      const fields = { ...item, service };
+      const told = route.variant ? item.variants?.[route.variant] : item;
+      // The query above already left these out; never fall back to the full news.
+      if (!told) continue;
+      const fields = { title: told.title, body: told.body, kind: item.kind, service };
       const rendered = template.replace(/\{\{(title|body|kind|service)\}\}/g,
         (_, field: "title" | "body" | "kind" | "service") => fields[field]);
       const delivery = crypto.randomUUID();
-      const text = Array.from(rendered.trim() || item.title).slice(0, 1800).join("");
+      const text = Array.from(rendered.trim() || told.title).slice(0, 1800).join("");
       // An operator's own template decides the wording, so it replaces the card too.
-      const card = item.card && !route.template ? JSON.stringify(item.card) : null;
+      const card = told.card && !route.template ? JSON.stringify(told.card) : null;
       jobs.push({ kind: "delivery", id: delivery });
       statements.push(query(`INSERT INTO notification_hub_deliveries(id,notification_id,destination,destination_identity,text,card,status,available_at,created_at)
         SELECT ?,id,?,?,?,?,'pending',?,? FROM notification_hub_notifications WHERE id=?`,

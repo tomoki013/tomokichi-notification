@@ -23,7 +23,9 @@ let db: Database;
 let calls: { method: string; path: string; body: unknown }[];
 let replies: Record<string, () => Response>;
 
-const transport = (async (input: RequestInfo | URL, init?: RequestInit) => {
+const transport = (async function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+  // As in Workers, where the global fetch throws when it is called as a method.
+  if (this !== undefined) throw new TypeError("Illegal invocation");
   const url = new URL(String(input));
   const path = url.pathname.replace("/api/v10", "");
   const method = init?.method ?? "GET";

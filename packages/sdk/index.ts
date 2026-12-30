@@ -27,7 +27,9 @@ export class NotificationClient {
   }
 
   async publish(input: NotificationEvent, signal?: AbortSignal): Promise<{ id: string }> {
-    const response = await this.transport(this.endpoint, {
+    // Called on its own: Workers refuse a global fetch that is called as a method.
+    const { transport } = this;
+    const response = await transport(this.endpoint, {
       method: "POST", redirect: "manual", signal: signal ?? AbortSignal.timeout(10_000),
       headers: { authorization: `Bearer ${this.key}`, "content-type": "application/json" },
       body: JSON.stringify(event.parse(input))

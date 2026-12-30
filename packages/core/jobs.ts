@@ -96,7 +96,9 @@ export class Jobs {
     if (!allowed) return { status: "canceled", code: "action_not_permitted" };
 
     try {
-      const response = await this.transport(connection.endpoint, {
+      // Called on its own: Workers refuse a global fetch that is called as a method.
+      const { transport } = this;
+      const response = await transport(connection.endpoint, {
         method: "POST",
         redirect: "manual",
         signal: AbortSignal.timeout(8_000),

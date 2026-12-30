@@ -20,7 +20,7 @@ await new NotificationClient(workerOrigin, "sample", process.env.NOTIFICATION_KE
 
 ### カード
 
-`card` を付けると、対応する配信先では見出し・表・リンクボタンで表示します（Telegram のリッチメッセージ）。
+`card` を付けると、対応する配信先では見出し・表・リンクボタンで表示します（Telegram のリッチメッセージ、Discord の埋め込み）。
 
 ```ts
 card: {
@@ -31,7 +31,7 @@ card: {
 }
 ```
 
-値は文字だけで、HTML は書けません。Discord などカードに対応しない配信先、Telegram がカードを拒否したとき、ルールに独自テンプレートがあるときは `title` と `body` を送ります。どちらも単独で読める内容にしてください。
+値は文字だけで、HTML は書けません。カードに対応しない配信先、配信先がカードを拒否したとき、Discord の上限（1 見出し 1,024 文字、全体 6,000 文字）を超えるとき、ルールに独自テンプレートがあるときは `title` と `body` を送ります。どちらも単独で読める内容にしてください。
 
 ## Provider と Interaction Adapter
 

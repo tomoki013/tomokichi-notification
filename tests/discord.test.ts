@@ -73,6 +73,57 @@ describe("Discord provider", () => {
   });
 });
 
+describe("Discord card", () => {
+  const card = {
+    title: "週次レポート", subtitle: "1/4〜1/10",
+    sections: [
+      { heading: "全体", rows: [{ label: "閲覧", value: "412" }, { label: "1. **太字** [x](https://a.test) <@1>" }], note: "一部の日が欠けています" },
+      { heading: "空", rows: [] },
+    ],
+    links: [{ label: "開く", url: "https://example.test/" }],
+  };
+  const posts = () => calls.filter(call => call.method === "POST").map(call => call.body as Record<string, unknown>);
+
+  test("is one embed with link buttons, and what a service sent stays plain text", async () => {
+    expect(await new DiscordProvider(token, transport).send(privateChannel.id, "text", "k", card)).toEqual({ status: "sent" });
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]).toMatchObject({
+      allowed_mentions: { parse: [] }, enforce_nonce: true,
+      embeds: [{
+        title: "週次レポート", description: "1/4〜1/10",
+        fields: [
+          { name: "全体", value: "一部の日が欠けています\n閲覧: **412**\n1. \\*\\*太字\\*\\* \\[x\\](https://a.test) \\<@1\\>" },
+          { name: "空", value: "\u200b" },
+        ],
+      }],
+      components: [{ type: 1, components: [{ type: 2, style: 5, label: "開く", url: "https://example.test/" }] }],
+    });
+    expect(posts()[0]).not.toHaveProperty("content");
+  });
+
+  test("falls back to the text when it does not fit or Discord refuses it, never after an unknown outcome", async () => {
+    const provider = new DiscordProvider(token, transport);
+    const long = { ...card, sections: [{ heading: "長い", rows: Array.from({ length: 30 }, () => ({ label: "あ".repeat(100) })) }] };
+    expect(await provider.send(privateChannel.id, "text", "k", long)).toEqual({ status: "sent" });
+    expect(posts()).toMatchObject([{ content: "text" }]);
+
+    calls = [];
+    let refused = false;
+    replies[`POST /channels/${privateChannel.id}/messages`] = () => {
+      if (refused) return Response.json({ id: "1" });
+      refused = true;
+      return Response.json({ message: "Invalid Form Body" }, { status: 400 });
+    };
+    expect(await provider.send(privateChannel.id, "text", "k", card)).toEqual({ status: "sent" });
+    expect(posts().map(body => "embeds" in body)).toEqual([true, false]);
+
+    calls = [];
+    replies[`POST /channels/${privateChannel.id}/messages`] = () => new Response("", { status: 503 });
+    expect(await provider.send(privateChannel.id, "text", "k", card)).toMatchObject({ status: "retry" });
+    expect(posts()).toHaveLength(1);
+  });
+});
+
 describe("Discord Bot", () => {
   test("syncs the endpoint and commands only when the configuration changes", async () => {
     replies["GET /applications/@me"] = () => Response.json({ id: "423456789012345678", verify_key: "a".repeat(64) });

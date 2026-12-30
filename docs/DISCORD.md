@@ -4,7 +4,7 @@
 
 | 機能 | 何をするか | 設定 |
 | --- | --- | --- |
-| 配信先 `discord` | ルーティングされた通知を、チャンネルへテキストで送る | 配信先（`providers`）の `address` |
+| 配信先 `discord` | ルーティングされた通知を、チャンネルへ送る。`card` があれば埋め込み、なければテキスト | 配信先（`providers`）の `address` |
 | リッチメッセージ | 許可した Publisher が `DiscordMessages.send(payload, key)` で埋め込み（embed）を送る | `DISCORD_CONFIG.publishers` |
 | スラッシュコマンド | 署名を確かめ、コマンドをそれを持つ Worker へそのまま中継する | `DISCORD_CONFIG.guilds` |
 

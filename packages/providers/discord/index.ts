@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DeliveryResult, Provider } from "../../contracts/index.ts";
+import type { Card, DeliveryResult, Provider } from "../../contracts/index.ts";
 
 // A Discord Bot is a plugin of the hub: it delivers routed notifications to a
 // channel, relays slash commands to the Worker that owns them, and lets an
@@ -117,6 +117,33 @@ export function deliveryResult(sent: { status: number; retryAfter?: number; code
   return { status: "retry", code: sent.code ?? "discord_unavailable", delay: 60_000 };
 }
 
+// Discord's own limits for one embed.
+const embedLimits = { value: 1024, total: 6000 };
+// Everything a service sent is plain text: no formatting, masked links or mentions.
+const plain = (text: string) => text.replace(/[\\`*_~|<>[\]#]/g, "\\$&").replace(/\s+/g, " ");
+
+/**
+ * The card as one embed with link buttons, or null when it does not fit: a card
+ * is never cut short, the plain text is sent instead.
+ */
+export function cardMessage(card: Card): Record<string, unknown> | null {
+  const fields = card.sections.map(({ heading, rows, note }) => ({
+    name: heading,
+    value: [
+      ...(note ? [plain(note)] : []),
+      ...rows.map(({ label, value }) => value === undefined ? plain(label) : `${plain(label)}: **${plain(value)}**`),
+    ].join("\n") || "\u200b",
+  }));
+  const embed = { title: plain(card.title), ...(card.subtitle ? { description: plain(card.subtitle) } : {}), fields };
+  const total = embed.title.length + (embed.description?.length ?? 0) +
+    fields.reduce((sum, { name, value }) => sum + name.length + value.length, 0);
+  if (total > embedLimits.total || embed.title.length > 256 || fields.some(({ value }) => value.length > embedLimits.value)) return null;
+  const buttons = card.links.map(({ label, url }) => ({ type: 2, style: 5, label, url }));
+  const components = [];
+  for (let i = 0; i < buttons.length; i += 5) components.push({ type: 1, components: buttons.slice(i, i + 5) });
+  return { embeds: [embed], ...(components.length ? { components } : {}) };
+}
+
 export class DiscordProvider implements Provider {
   readonly client: DiscordClient;
 
@@ -128,9 +155,16 @@ export class DiscordProvider implements Provider {
     return parseDiscordAddress(address) !== null;
   }
 
-  async send(address: string, text: string, idempotencyKey: string): Promise<DeliveryResult> {
+  async send(address: string, text: string, idempotencyKey: string, card?: Card): Promise<DeliveryResult> {
     if (!this.accepts(address)) return { status: "failed", code: "invalid_destination" };
     try {
+      const rich = card && cardMessage(card);
+      if (rich) {
+        const sent = await this.client.post(address, rich, idempotencyKey);
+        // Only a refused message is followed by the plain text: nothing was posted.
+        if (sent.status !== 400 || "code" in sent) return deliveryResult(sent);
+      }
+      if (card) console.error(JSON.stringify({ event: "discord_card_rejected" }));
       // flags 4: no link previews, as the other providers.
       return deliveryResult(await this.client.post(address, { content: Array.from(text).slice(0, 2000).join(""), flags: 4 }, idempotencyKey));
     } catch {

@@ -244,7 +244,8 @@ export class Views {
         }));
     }
     if ("destination" in value) {
-      lines.push(`${value.service} / ${value.event} → ${value.destination}`, `テンプレート  ${value.template ?? "既定"}`);
+      lines.push(`${value.service} / ${value.event} → ${value.destination}`, `テンプレート  ${value.template ?? "既定"}`,
+        ...(value.variant ? [`送る版  ${value.variant}（付いていない通知は送らない）`] : []));
     }
     if ("provider" in value) {
       lines.push(`Provider  ${value.provider}`, `スヌーズ  ${value.snoozeUntil > now ? stamp(value.snoozeUntil) : "なし"}`);
@@ -284,7 +285,7 @@ export class Views {
     const back: Screen = id ? { screen: "config", kind, id } : { screen: kind };
     const entry = id ? await this.db.config(kind, id) : null;
     if (id && !entry) return detail("設定が見つかりません。", back, [], "admin");
-    const clearableField = kind === "routing" ? "template" : kind === "services" ? "publisher" : null;
+    const clearableField = kind === "routing" ? "template・variant" : kind === "services" ? "publisher" : null;
     const instruction = id
       ? "変更する項目だけを JSON で返信してください。" +
         (clearableField ? ` ${clearableField} を null にすると設定を解除できます。` : "")

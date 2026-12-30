@@ -33,7 +33,16 @@ export const event = z.strictObject({
   title: z.string().trim().min(1).max(120),
   body: z.string().trim().max(1200).default(""),
   requiresAction: z.boolean().default(false),
-  card: card.optional()
+  card: card.optional(),
+  /**
+   * The same news told for other readers, by name. A route that names a variant
+   * sends that one, and sends nothing when the event does not carry it.
+   */
+  variants: z.record(identifier, z.strictObject({
+    title: z.string().trim().min(1).max(120),
+    body: z.string().trim().max(1200).default(""),
+    card: card.optional()
+  })).refine(value => Object.keys(value).length <= 4).optional()
 });
 export type NotificationEvent = z.input<typeof event>;
 
@@ -51,7 +60,7 @@ export const settings = {
   }),
   routing: z.strictObject({
     label, service: z.union([identifier, z.literal("*")]), event: z.union([identifier, z.literal("*")]),
-    destination: identifier, template: identifier.optional(), enabled
+    destination: identifier, template: identifier.optional(), variant: identifier.optional(), enabled
   }),
   templates: z.strictObject({
     label, text: z.string().trim().min(1).max(900).refine(text => {

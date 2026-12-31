@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import worker from "../apps/worker/src/index.ts";
+import worker, { recordBacklog } from "../apps/worker/src/index.ts";
 import gateway from "../apps/worker/src/gateway.ts";
 import type { Connections, Job, Provider } from "../packages/contracts/index.ts";
 import { digest } from "../packages/core/crypto.ts";
@@ -334,6 +334,37 @@ describe("management and sessions", () => {
     expect(request?.redirect).toBe("manual");
     expect(await db.first("SELECT reference,status FROM notification_hub_action_jobs")).toEqual({ reference: null, status: "sent" });
     expect(JSON.stringify(await db.all("SELECT * FROM notification_hub_audit"))).not.toContain("REFERENCE-5");
+  });
+});
+
+describe("the backlog metric", () => {
+  const at = Math.floor(now / 300_000) * 300_000;
+  const measure = async (time = at) => {
+    const METRICS = { writeDataPoint: vi.fn() };
+    await recordBacklog({ DB: db.binding, METRICS } as never, time);
+    return METRICS.writeDataPoint.mock.calls.map(([point]) => point);
+  };
+  test("counts what is due and what was given up on, without saying what it was", async () => {
+    expect((await measure())[0].doubles).toEqual([0, 0, 0]);
+    await notices.accept("sample", key, sample("one"));
+    await db.run("UPDATE notification_hub_deliveries SET available_at=?", at - 2_400_000);
+    const [point] = await measure();
+    expect(point).toEqual({ indexes: ["notification-hub"], blobs: ["deliveries", "gauge", ""], doubles: [2_400, 1, 0] });
+
+    // Snoozed is not behind, and an old failure is not news.
+    await db.run("UPDATE notification_hub_deliveries SET available_at=?", at + 60_000);
+    expect((await measure())[0].doubles).toEqual([0, 0, 0]);
+    await db.run("UPDATE notification_hub_deliveries SET status='failed',finished_at=?", at - 1_000);
+    expect((await measure())[0].doubles).toEqual([0, 0, 1]);
+    await db.run("UPDATE notification_hub_deliveries SET finished_at=?", at - 90_000_000);
+    expect((await measure())[0].doubles).toEqual([0, 0, 0]);
+  });
+
+  test("runs every five minutes, only with the binding, and never throws", async () => {
+    expect(await measure(at + 60_000)).toEqual([]);
+    await recordBacklog({ DB: undefined } as never, at);
+    const METRICS = { writeDataPoint: () => { throw new Error("quota"); } };
+    await recordBacklog({ DB: db.binding, METRICS } as never, at);
   });
 });
 

@@ -16,6 +16,8 @@
 
    `NOTIFICATION_HOST` を設定しても workers.dev の URL は残る。Telegram の Webhook は、通知基盤が 1 分以内に新しいホストへ登録し直す。送信元をすべて新しいホストに移してから、`NOTIFICATION_WORKERS_DEV=false` を設定して閉じる。
 
+   監視に使うなら `NOTIFICATION_METRICS_DATASET=<Analytics Engine の名前>` も書く。5 分ごとに、最古の遅れ（秒）・待ちの件数・24 時間以内にあきらめた件数だけを記録する。宛先と本文は記録しない。
+
 4. `pnpm admin --remote migrate` を実行し、`pnpm exec cf deploy` で Worker を配置する。Worker の HTTPS オリジンを控える。
 5. `pnpm admin --remote status https://your-worker.example.com` で D1 と HTTP を確認する。
 

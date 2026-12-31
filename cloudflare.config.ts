@@ -16,6 +16,8 @@ import { bindings, defineConfig, triggers } from "cf/config";
 // The hub's optional Discord Bot (docs/DISCORD.md) takes two more:
 //   NOTIFICATION_DISCORD_CONFIG   path to the JSON for DISCORD_CONFIG
 //   NOTIFICATION_SERVICES         JSON {"BINDING":"worker"} for the Workers its commands reach
+// Its backlog can be counted for a monitor:
+//   NOTIFICATION_METRICS_DATASET  the Analytics Engine dataset to write to
 // The admin CLI reads NOTIFICATION_D1_ID too, so it targets the same database.
 const env = process.env;
 export const localDatabaseId = "00000000-0000-4000-8000-000000000000";
@@ -52,7 +54,7 @@ function discord() {
   return {
     ...(path ? { DISCORD_CONFIG: bindings.text(JSON.stringify(JSON.parse(readFileSync(path, "utf8")))) } : {}),
     ...Object.fromEntries(Object.entries(services).map(([name, worker]) => {
-      if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name) || ["DB", "JOBS", "PUBLIC_ORIGIN"].includes(name)) throw new Error(`Invalid binding ${name}`);
+      if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name) || ["DB", "JOBS", "PUBLIC_ORIGIN", "METRICS"].includes(name)) throw new Error(`Invalid binding ${name}`);
       const [service, exportName] = worker.split("#");
       return [name, bindings.worker({ worker: service!, ...(exportName ? { exportName } : {}) })];
     })),
@@ -79,6 +81,8 @@ export const hub = {
       JOBS: bindings.queue({ name: queue }),
       // The hub registers its Telegram webhook under this address itself.
       ...(env.NOTIFICATION_HOST ? { PUBLIC_ORIGIN: bindings.text(`https://${env.NOTIFICATION_HOST}`) } : {}),
+      ...(env.NOTIFICATION_METRICS_DATASET
+        ? { METRICS: bindings.analyticsEngineDataset({ name: env.NOTIFICATION_METRICS_DATASET }) } : {}),
       ...discord(),
     },
   },

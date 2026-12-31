@@ -3,6 +3,7 @@ import { z } from "zod";
 import { connections, identifier, type Job, type Provider } from "../../../packages/contracts/index.ts";
 import { readJson } from "../../../packages/contracts/http.ts";
 import { handleQueue } from "./queue.ts";
+import { backlog } from "../../../packages/core/backlog.ts";
 import { Database } from "../../../packages/core/db.ts";
 import { secretEquals } from "../../../packages/core/crypto.ts";
 import { Jobs } from "../../../packages/core/jobs.ts";
@@ -19,6 +20,8 @@ import { syncTelegram } from "../../../packages/providers/telegram/webhook.ts";
 export interface NotificationBindings {
   DB: D1Database;
   JOBS: Queue;
+  /** Analytics Engine, for whoever watches this hub. Optional: without it nothing is counted. */
+  METRICS?: AnalyticsEngineDataset;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   /** `https://` and the hub's own hostname. With it the hub keeps its Telegram webhook in place itself. */
@@ -159,12 +162,25 @@ export async function maintainNotifications(env: NotificationBindings) {
   await syncTelegram(env, db, commands);
 }
 
+/** Every five minutes. A failure here must never keep a notification from leaving. */
+export async function recordBacklog(env: Pick<NotificationBindings, "DB" | "METRICS">, now = Date.now()) {
+  if (!env.METRICS || new Date(now).getUTCMinutes() % 5) return;
+  try {
+    env.METRICS.writeDataPoint({
+      indexes: ["notification-hub"], blobs: ["deliveries", "gauge", ""], doubles: await backlog(new Database(env.DB), now)
+    });
+  } catch {
+    console.error(JSON.stringify({ event: "backlog_metric_failed" }));
+  }
+}
+
 export default {
   fetch: notificationFetch,
   async queue(batch: MessageBatch<unknown>, env: NotificationBindings) {
     await handleQueue(batch, body => processNotificationJob(body, env));
   },
-  async scheduled(_event: ScheduledController, env: NotificationBindings) {
+  async scheduled(event: ScheduledController, env: NotificationBindings) {
+    await recordBacklog(env, event.scheduledTime);
     await maintainNotifications(env);
   }
 } satisfies ExportedHandler<NotificationBindings>;
